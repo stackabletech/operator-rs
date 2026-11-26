@@ -7,10 +7,15 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - Add `utils::crds::raw_any_nullable_value_schema`, which accepts any JSON value (not only objects) ([#1326]).
+- Add `product_logging::framework::manage_vector_shutdown_file_command`. It removes the Vector shutdown
+  file and installs an `EXIT` trap which creates it again, so Vector also shuts down when `set -e` aborts
+  the script. A trailing `create_vector_shutdown_file_command` is not needed ([#1265]).
 
 ### Changed
 
 - Bump `kube` to `5.2.0`, which fixes RUSTSEC-2026-0600 ([#1340]).
+- `remove_vector_shutdown_file_command` now also installs the `EXIT` trap of
+  `manage_vector_shutdown_file_command`, replacing any `EXIT` trap the script set before ([#1265]).
 
 ### Fixed
 
@@ -25,13 +30,14 @@ All notable changes to this project will be documented in this file.
   every added resource. Resource UIDs are now only required for strategies which delete orphaned
   resources ([#1341]).
 - BREAKING: `wait_for_termination` in `COMMON_BASH_TRAP_FUNCTIONS` now returns the exit status of the process
-  it waited for instead of always returning `0` ([#1265]).
-- `remove_vector_shutdown_file_command` now also installs an `EXIT` trap which creates the Vector shutdown
-  file. The Vector container is therefore shut down even if the script is aborted by `set -e` because
-  `wait_for_termination` returned a non-zero exit status, instead of running until the termination grace
-  period expires. Operators do not need to change their scripts ([#1265]).
-- `handle_term_signal` in `COMMON_BASH_TRAP_FUNCTIONS` no longer aborts under `set -u` when SIGTERM arrives
-  before the child process ID is known ([#1265]).
+  it waited for instead of always returning `0`. Containers whose product exits non-zero on SIGTERM (e.g.
+  `143` for JVM products) now report that status on Pod deletion instead of `0` ([#1265]).
+- `handle_term_signal` in `COMMON_BASH_TRAP_FUNCTIONS` exits the script with status `143` when SIGTERM arrives
+  before the child process ID is known, instead of aborting under `set -u` with status `1` ([#1265]).
+
+### Deprecated
+
+- Deprecate `remove_vector_shutdown_file_command` in favour of `manage_vector_shutdown_file_command` ([#1265]).
 
 ### Removed
 
