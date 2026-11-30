@@ -16,6 +16,14 @@ All notable changes to this project will be documented in this file.
 
 - `ProductImage::resolve` no longer panics on long product versions or image tags containing
   non-ASCII characters and returns an error instead ([#1339]).
+- Fix the endless reconciliation loop of clusters which were created with
+  `clusterOperation.reconciliationPaused` set to `true`. The `ReconciliationPaused` apply strategy
+  fetched the resources it would have applied, which failed on a cluster that was never reconciled
+  because nothing is deployed yet. Resources which are not deployed are now passed through as built,
+  so that the cluster status can still be updated ([#1341]).
+- Fix `ClusterResourceApplyStrategy::NoApply` which failed with a missing `metadata/uid` error for
+  every added resource. Resource UIDs are now only required for strategies which delete orphaned
+  resources ([#1341]).
 
 ### Removed
 
@@ -27,6 +35,7 @@ All notable changes to this project will be documented in this file.
 [#1338]: https://github.com/stackabletech/operator-rs/pull/1338
 [#1339]: https://github.com/stackabletech/operator-rs/pull/1339
 [#1340]: https://github.com/stackabletech/operator-rs/pull/1340
+[#1341]: https://github.com/stackabletech/operator-rs/pull/1341
 
 ## [0.122.0] - 2026-11-03
 
