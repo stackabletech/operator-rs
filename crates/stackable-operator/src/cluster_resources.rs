@@ -542,7 +542,19 @@ impl<'a> ClusterResources<'a> {
 
     /// Adds a resource to the cluster resources.
     ///
-    /// The resource will be patched and the patched resource will be returned.
+    /// Which resource is returned depends on the [`ClusterResourceApplyStrategy`]: the strategies
+    /// which apply resources return the patched one, and
+    /// [`ClusterResourceApplyStrategy::ReconciliationPaused`] returns the deployed one. A resource
+    /// which is neither applied nor deployed is returned as it would have been applied, which
+    /// currently means with the object overrides of the user applied to it.
+    ///
+    /// A resource which was not applied lacks `metadata.uid` and `metadata.resourceVersion`, which
+    /// the API server populates when it persists an object.
+    ///
+    /// Callers must not expect a `status` from the returned resource either, whether it was applied
+    /// or not: a status is populated by the controller owning the resource, so a freshly applied
+    /// resource has none yet, and the status of a deployed resource can lack the expected contents,
+    /// e.g. a Listener which has not published its ingress addresses yet.
     ///
     /// # Arguments
     ///
