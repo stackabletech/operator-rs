@@ -8,6 +8,14 @@
 /// called exits the script with status `143`. A product already started in that window is killed
 /// with the container instead of shut down gracefully.
 ///
+/// A SIGTERM before `prepare_signal_handlers` depends on whether the script has set an `EXIT`
+/// trap, for example with
+/// [`manage_vector_shutdown_file_command`](crate::product_logging::framework::manage_vector_shutdown_file_command).
+/// Without one, the script runs as PID 1 of the container and ignores the signal, so the commands
+/// before `prepare_signal_handlers` keep running until the termination grace period expires. With
+/// one, bash handles the signal: the script runs the `EXIT` trap and exits with status `143` at
+/// once, and the commands still running are killed with the container.
+///
 /// An example use could be
 /// ```text
 /// {COMMON_BASH_TRAP_FUNCTIONS}
@@ -23,8 +31,17 @@
 // 1. bash reports a signal death as `128 + signal`
 // 2. an in-progress `wait` aborts with such a status when a trapped signal arrives
 //
-// We wait a second time to get the actual child status, which immediately returns the
-// status again in case 1. In case 2 the child is still running and we do need to wait.
+// In case 2 the child is still running, so we wait again as long as it exists. The TERM trap
+// stays installed until the child is gone: a further SIGTERM is forwarded to the child instead of
+// terminating the script while the child shuts down. Resetting the trap does not help here,
+// because a script with an `EXIT` trap still handles SIGTERM, even as PID 1.
+//
+// Once the child is gone, we wait a final time to get its actual status, which immediately
+// returns the status again in case 1. This also covers a child which terminated before the
+// `kill -0` check, while its status was not reported yet.
+//
+// In POSIX mode bash forgets the status of a child once `wait` reported it, so the final `wait`
+// returns `127` in case 1. We then keep the status of the previous `wait`.
 //
 // See https://www.gnu.org/software/bash/manual/html_node/Signals.html
 //
@@ -53,10 +70,17 @@ wait_for_termination()
     term_child_pid=$1
     wait ${term_child_pid} 2>/dev/null
     term_child_status=$?
+    while [ "${term_child_status}" -gt 128 ] && kill -0 "${term_child_pid}" 2>/dev/null; do
+        wait ${term_child_pid} 2>/dev/null
+        term_child_status=$?
+    done
     trap - TERM
     if [ "${term_child_status}" -gt 128 ]; then
         wait ${term_child_pid} 2>/dev/null
-        term_child_status=$?
+        term_child_final_status=$?
+        if [ "${term_child_final_status}" -ne 127 ]; then
+            term_child_status=${term_child_final_status}
+        fi
     fi
     set -e
     return ${term_child_status}
@@ -99,6 +123,43 @@ mod tests {
         });
 
         assert_eq!(42, exit_code);
+        assert!(stdout.contains("tail-ran\n"));
+    }
+
+    #[test]
+    fn second_sigterm_while_child_shuts_down() {
+        let (exit_code, stdout) = run_container_script(&formatdoc! {"
+            {COMMON_BASH_TRAP_FUNCTIONS}
+            trap 'echo exit-trap-ran' EXIT
+            prepare_signal_handlers
+            (sleep 0.5; kill -TERM $$; sleep 0.3; kill -TERM $$) &
+            bash -c 'trap \"sleep 1; echo child-stopped; exit 0\" TERM; sleep 10 >/dev/null 2>&1 & wait' &
+            product_exit_code=0
+            wait_for_termination $! || product_exit_code=$?
+            echo tail-ran
+            exit \"${{product_exit_code}}\""
+        });
+
+        assert_eq!(0, exit_code);
+        assert!(stdout.contains("child-stopped\n"));
+        assert!(stdout.contains("tail-ran\n"));
+        assert!(stdout.contains("exit-trap-ran\n"));
+    }
+
+    #[test]
+    fn exit_status_above_128_in_posix_mode() {
+        let (exit_code, stdout) = run_container_script(&formatdoc! {"
+            set -o posix
+            {COMMON_BASH_TRAP_FUNCTIONS}
+            prepare_signal_handlers
+            bash -c 'exit 137' &
+            product_exit_code=0
+            wait_for_termination $! || product_exit_code=$?
+            echo tail-ran
+            exit \"${{product_exit_code}}\""
+        });
+
+        assert_eq!(137, exit_code);
         assert!(stdout.contains("tail-ran\n"));
     }
 

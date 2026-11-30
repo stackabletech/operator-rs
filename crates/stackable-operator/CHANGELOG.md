@@ -16,6 +16,9 @@ All notable changes to this project will be documented in this file.
 - Bump `kube` to `5.2.0`, which fixes RUSTSEC-2026-0600 ([#1340]).
 - `remove_vector_shutdown_file_command` now also installs the `EXIT` trap of
   `manage_vector_shutdown_file_command`, replacing any `EXIT` trap the script set before ([#1265]).
+- With the `EXIT` trap of `manage_vector_shutdown_file_command`, a SIGTERM before `prepare_signal_handlers`
+  exits the script with status `143` at once and kills the commands still running, e.g. a database
+  migration. Before, the script ignored it as PID 1 until the termination grace period expired ([#1265]).
 
 ### Fixed
 
@@ -31,9 +34,14 @@ All notable changes to this project will be documented in this file.
   resources ([#1341]).
 - BREAKING: `wait_for_termination` in `COMMON_BASH_TRAP_FUNCTIONS` now returns the exit status of the process
   it waited for instead of always returning `0`. Containers whose product exits non-zero on SIGTERM (e.g.
-  `143` for JVM products) now report that status on Pod deletion instead of `0` ([#1265]).
+  `143` for JVM products) now report that status on Pod deletion instead of `0`. Under `set -e`, a non-zero
+  status aborts the script after the call. Scripts with commands after the call that must still run need
+  `wait_for_termination $! || product_exit_code=$?` ([#1265]).
 - `handle_term_signal` in `COMMON_BASH_TRAP_FUNCTIONS` exits the script with status `143` when SIGTERM arrives
   before the child process ID is known, instead of aborting under `set -u` with status `1` ([#1265]).
+- `wait_for_termination` in `COMMON_BASH_TRAP_FUNCTIONS` keeps forwarding SIGTERM to the process until it
+  terminated. Before, a second SIGTERM during its shutdown terminated the script, so the commands after the
+  call did not run ([#1265]).
 
 ### Deprecated
 

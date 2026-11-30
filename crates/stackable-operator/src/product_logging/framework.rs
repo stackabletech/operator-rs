@@ -1509,6 +1509,12 @@ touch {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE}"
 /// not changed by the trap. A trailing [`create_vector_shutdown_file_command`] is therefore not
 /// needed.
 ///
+/// With an `EXIT` trap, bash handles SIGTERM even as PID 1 of the container. A SIGTERM before
+/// `prepare_signal_handlers` of [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS)
+/// therefore exits the script with status `143` at once instead of being ignored until the
+/// termination grace period expires. Commands still running at that point, such as a database
+/// migration, are killed with the container.
+///
 /// The command must be executed in the top-level shell of the script which owns the lifetime of
 /// the Vector container. In a subshell, the trap would fire when the subshell exits and shut down
 /// Vector too early. The script must not install another `EXIT` trap, because it would replace

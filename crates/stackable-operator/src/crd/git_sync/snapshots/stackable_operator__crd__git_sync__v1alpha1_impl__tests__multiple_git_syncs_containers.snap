@@ -27,10 +27,17 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_containers).unwr
         term_child_pid=$1
         wait ${term_child_pid} 2>/dev/null
         term_child_status=$?
+        while [ "${term_child_status}" -gt 128 ] && kill -0 "${term_child_pid}" 2>/dev/null; do
+            wait ${term_child_pid} 2>/dev/null
+            term_child_status=$?
+        done
         trap - TERM
         if [ "${term_child_status}" -gt 128 ]; then
             wait ${term_child_pid} 2>/dev/null
-            term_child_status=$?
+            term_child_final_status=$?
+            if [ "${term_child_final_status}" -ne 127 ]; then
+                term_child_status=${term_child_final_status}
+            fi
         fi
         set -e
         return ${term_child_status}
@@ -92,10 +99,17 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_containers).unwr
         term_child_pid=$1
         wait ${term_child_pid} 2>/dev/null
         term_child_status=$?
+        while [ "${term_child_status}" -gt 128 ] && kill -0 "${term_child_pid}" 2>/dev/null; do
+            wait ${term_child_pid} 2>/dev/null
+            term_child_status=$?
+        done
         trap - TERM
         if [ "${term_child_status}" -gt 128 ]; then
             wait ${term_child_pid} 2>/dev/null
-            term_child_status=$?
+            term_child_final_status=$?
+            if [ "${term_child_final_status}" -ne 127 ]; then
+                term_child_status=${term_child_final_status}
+            fi
         fi
         set -e
         return ${term_child_status}
@@ -162,10 +176,17 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_containers).unwr
         term_child_pid=$1
         wait ${term_child_pid} 2>/dev/null
         term_child_status=$?
+        while [ "${term_child_status}" -gt 128 ] && kill -0 "${term_child_pid}" 2>/dev/null; do
+            wait ${term_child_pid} 2>/dev/null
+            term_child_status=$?
+        done
         trap - TERM
         if [ "${term_child_status}" -gt 128 ]; then
             wait ${term_child_pid} 2>/dev/null
-            term_child_status=$?
+            term_child_final_status=$?
+            if [ "${term_child_final_status}" -ne 127 ]; then
+                term_child_status=${term_child_final_status}
+            fi
         fi
         set -e
         return ${term_child_status}
