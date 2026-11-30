@@ -166,16 +166,7 @@ impl ClusterResourceApplyStrategy {
     ) -> Result<T> {
         match self {
             Self::ReconciliationPaused => {
-                debug!(
-                    "Get resource [{}] because of [{}] strategy.",
-                    resource.name_any(),
-                    self
-                );
-                // Nothing is deployed yet if reconciliation was already paused when the cluster
-                // was created. The built resource is returned in that case, so that the
-                // reconciliation can proceed and update the cluster status based on a resource
-                // without a status, instead of failing and being requeued forever.
-                Ok(client
+                if let Some(deployed) = client
                     .get_opt(
                         &resource.name_any(),
                         resource
@@ -185,7 +176,29 @@ impl ClusterResourceApplyStrategy {
                     )
                     .await
                     .context(GetResourceSnafu)?
-                    .unwrap_or_else(|| resource.clone()))
+                {
+                    debug!(
+                        "Fetched resource [{kind}/{name}] to derive the cluster status, instead \
+                        of applying it because of [{strategy}] strategy; it is deployed.",
+                        kind = T::kind(&()),
+                        name = resource.name_any(),
+                        strategy = self
+                    );
+                    Ok(deployed)
+                } else {
+                    // Nothing is deployed yet if reconciliation was already paused when the
+                    // cluster was created. Failing here instead would requeue the reconciliation
+                    // forever, as nothing changes in between.
+                    debug!(
+                        "Fetched resource [{kind}/{name}] to derive the cluster status, instead \
+                        of applying it because of [{strategy}] strategy; it is not deployed, so \
+                        the built one is passed through.",
+                        kind = T::kind(&()),
+                        name = resource.name_any(),
+                        strategy = self
+                    );
+                    Ok(resource.clone())
+                }
             }
             Self::Default | Self::ClusterStopped => {
                 debug!(
