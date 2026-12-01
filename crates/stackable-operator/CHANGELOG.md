@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 - BREAKING: Add the `--otel-metric-exporter-enabled` CLI argument (env: `OTEL_METRIC_EXPORTER_ENABLED`)
   to `CommonOptions`, and so to `RunArguments`. The new public field on `TelemetryOptions`, which
   `CommonOptions::telemetry` contains, breaks struct literals of `TelemetryOptions`. See the
-  [stackable-telemetry changelog](../stackable-telemetry/CHANGELOG.md#X.X.X) ([#1332]).
+  [stackable-telemetry changelog](../stackable-telemetry/CHANGELOG.md) ([#1332]).
 
 ### Changed
 
