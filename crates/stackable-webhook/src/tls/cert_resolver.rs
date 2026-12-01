@@ -233,14 +233,14 @@ mod tests {
 
     use super::*;
 
-    /// `x509.not_after` used to be logged using `humantime::format_rfc3339`. The expected values
-    /// are what humantime produced, so that the log format stays the same.
+    /// Certificate timestamps are logged in RFC 3339 format (e.g. `2026-11-18T09:05:03Z`). This
+    /// pins the `Display` output of x509-cert to that format.
     #[test]
     fn not_after_display_matches_rfc3339() {
         let utc_time = |year, month, day, hour, minutes, seconds| {
             let date_time = DateTime::new(year, month, day, hour, minutes, seconds)
-                .expect("date time must be valid");
-            Time::from(UtcTime::from_date_time(date_time).expect("UTC time must be valid"))
+                .expect("date time should be valid");
+            Time::from(UtcTime::from_date_time(date_time).expect("UTC time should be valid"))
         };
 
         assert_eq!(
@@ -254,7 +254,7 @@ mod tests {
 
         // Certificates valid past 2049 use GeneralizedTime
         let generalized_time = Time::from(GeneralizedTime::from_date_time(
-            DateTime::new(2050, 1, 1, 0, 0, 0).expect("date time must be valid"),
+            DateTime::new(2050, 1, 1, 0, 0, 0).expect("date time should be valid"),
         ));
         assert_eq!(generalized_time.to_string(), "2050-01-01T00:00:00Z");
     }
@@ -262,9 +262,9 @@ mod tests {
     #[test]
     fn rotation_deadline_subtracts_expiry_buffer() {
         let not_after =
-            Time::from(DateTime::new(2026, 11, 18, 9, 5, 3).expect("date time must be valid"));
+            Time::from(DateTime::new(2026, 11, 18, 9, 5, 3).expect("date time should be valid"));
         let deadline = CertificateExpiry::rotation_deadline(not_after, Duration::from_hours(4))
-            .expect("rotation deadline must be valid");
+            .expect("rotation deadline should be valid");
 
         assert_eq!(deadline.to_string(), "2026-11-18T05:05:03Z");
     }
@@ -272,9 +272,9 @@ mod tests {
     #[test]
     fn rotation_deadline_falls_back_to_unix_epoch() {
         let not_after =
-            Time::from(DateTime::new(1970, 1, 1, 1, 0, 0).expect("date time must be valid"));
+            Time::from(DateTime::new(1970, 1, 1, 1, 0, 0).expect("date time should be valid"));
         let deadline = CertificateExpiry::rotation_deadline(not_after, Duration::from_hours(4))
-            .expect("rotation deadline must be valid");
+            .expect("rotation deadline should be valid");
 
         assert_eq!(deadline.to_string(), "1970-01-01T00:00:00Z");
     }
