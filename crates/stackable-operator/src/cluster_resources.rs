@@ -128,7 +128,9 @@ pub enum ClusterResourceApplyStrategy {
     Default,
     /// Strategy to pause reconciliation. This means any cluster changes (e.g. in the custom resource
     /// spec) are ignored. Resources are not applied at all but merely fetched via the
-    /// [`Client::get`] method in order to still be able to e.g. update the cluster status.
+    /// [`Client::get_opt`] method in order to still be able to e.g. update the cluster status.
+    /// Resources which are not deployed, because reconciliation was already paused when the
+    /// cluster was created, are passed through as built.
     ReconciliationPaused,
     /// Strategy to stop the cluster. This means no Pods should be scheduled for either [`StatefulSet`],
     /// [`DaemonSet`] or [`Deployment`]. This is done by setting the [`StatefulSet`] or [`Deployment`]
@@ -164,13 +166,8 @@ impl ClusterResourceApplyStrategy {
     ) -> Result<T> {
         match self {
             Self::ReconciliationPaused => {
-                debug!(
-                    "Get resource [{}] because of [{}] strategy.",
-                    resource.name_any(),
-                    self
-                );
-                client
-                    .get(
+                if let Some(deployed) = client
+                    .get_opt(
                         &resource.name_any(),
                         resource
                             .namespace()
@@ -178,7 +175,30 @@ impl ClusterResourceApplyStrategy {
                             .context(MissingObjectKeySnafu { key: "namespace" })?,
                     )
                     .await
-                    .context(GetResourceSnafu)
+                    .context(GetResourceSnafu)?
+                {
+                    debug!(
+                        "Fetched resource [{kind}/{name}] to derive the cluster status, instead \
+                        of applying it because of [{strategy}] strategy; it is deployed.",
+                        kind = T::kind(&()),
+                        name = resource.name_any(),
+                        strategy = self
+                    );
+                    Ok(deployed)
+                } else {
+                    // Nothing is deployed yet if reconciliation was already paused when the
+                    // cluster was created. Failing here instead would requeue the reconciliation
+                    // forever, as nothing changes in between.
+                    debug!(
+                        "Fetched resource [{kind}/{name}] to derive the cluster status, instead \
+                        of applying it because of [{strategy}] strategy; it is not deployed, so \
+                        the built one is passed through.",
+                        kind = T::kind(&()),
+                        name = resource.name_any(),
+                        strategy = self
+                    );
+                    Ok(resource.clone())
+                }
             }
             Self::Default | Self::ClusterStopped => {
                 debug!(
@@ -522,7 +542,19 @@ impl<'a> ClusterResources<'a> {
 
     /// Adds a resource to the cluster resources.
     ///
-    /// The resource will be patched and the patched resource will be returned.
+    /// Which resource is returned depends on the [`ClusterResourceApplyStrategy`]: the strategies
+    /// which apply resources return the patched one, and
+    /// [`ClusterResourceApplyStrategy::ReconciliationPaused`] returns the deployed one. A resource
+    /// which is neither applied nor deployed is returned as it would have been applied, which
+    /// currently means with the object overrides of the user applied to it.
+    ///
+    /// A resource which was not applied lacks `metadata.uid` and `metadata.resourceVersion`, which
+    /// the API server populates when it persists an object.
+    ///
+    /// Callers must not expect a `status` from the returned resource either, whether it was applied
+    /// or not: a status is populated by the controller owning the resource, so a freshly applied
+    /// resource has none yet, and the status of a deployed resource can lack the expected contents,
+    /// e.g. a Listener which has not published its ingress addresses yet.
     ///
     /// # Arguments
     ///
@@ -538,7 +570,8 @@ impl<'a> ClusterResources<'a> {
     /// * `app.kubernetes.io/managed-by = <app_name>-operator`
     /// * `app.kubernetes.io/name = <app_name>`
     ///
-    /// If the patched resource does not contain a UID then an [`Error::MissingObjectKey`] is
+    /// If orphaned resources are deleted according to the [`ClusterResourceApplyStrategy`] and
+    /// the patched resource does not contain a UID then an [`Error::MissingObjectKey`] is
     /// returned.
     pub async fn add<T: ClusterResource + Sync>(
         &mut self,
@@ -587,11 +620,16 @@ impl<'a> ClusterResources<'a> {
             .run(&self.manager, &mutated, client)
             .await?;
 
-        let resource_id = patched_resource.uid().context(MissingObjectKeySnafu {
-            key: "metadata/uid",
-        })?;
+        // The resource IDs are solely used to tell apart orphaned resources from the ones added
+        // in this reconciliation. Strategies which do not delete orphans do not apply resources
+        // either, so the returned resource can lack a UID, namely if it was never deployed.
+        if self.apply_strategy.delete_orphans() {
+            let resource_id = patched_resource.uid().context(MissingObjectKeySnafu {
+                key: "metadata/uid",
+            })?;
 
-        self.resource_ids.insert(resource_id);
+            self.resource_ids.insert(resource_id);
+        }
 
         Ok(patched_resource)
     }
