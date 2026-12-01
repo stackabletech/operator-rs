@@ -1,7 +1,7 @@
 //! Runs in its own test binary, because initializing the metric exporter replaces the
 //! process-wide global meter provider.
 
-use stackable_telemetry::Tracing;
+use stackable_telemetry::{Tracing, tracing::settings::OtlpMetricSettings};
 
 // The SDK offers no way to read back the installed global meter provider, so this only checks that
 // initialization and shutdown succeed with the metric exporter enabled.
@@ -9,7 +9,7 @@ use stackable_telemetry::Tracing;
 async fn init_and_shutdown_with_metric_exporter_succeed() {
     let tracing_guard = Tracing::builder()
         .service_name("test")
-        .with_otlp_metric_exporter(true)
+        .with_otlp_metric_exporter(OtlpMetricSettings::Enabled)
         .build()
         .init()
         .expect("metric exporter builds without a reachable collector");

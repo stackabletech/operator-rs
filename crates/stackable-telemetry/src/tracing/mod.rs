@@ -443,7 +443,9 @@ impl Tracing {
                 LevelFilter::INFO,
                 otel_trace_exporter_enabled,
             ))
-            .with_otlp_metric_exporter(otel_metric_exporter_enabled)
+            .with_otlp_metric_exporter(
+                otel_metric_exporter_enabled.then_some(OtlpMetricSettings::Enabled),
+            )
             .build()
     }
 
@@ -1188,7 +1190,7 @@ mod test {
     fn builder_with_otlp_metric_exporter() {
         let tracing = Tracing::builder()
             .service_name("test")
-            .with_otlp_metric_exporter(true)
+            .with_otlp_metric_exporter(OtlpMetricSettings::Enabled)
             .build();
 
         assert!(tracing.otlp_metric_settings.is_enabled());

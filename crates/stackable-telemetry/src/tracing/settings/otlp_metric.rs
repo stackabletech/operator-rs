@@ -25,16 +25,6 @@ impl SettingsToggle for OtlpMetricSettings {
     }
 }
 
-impl From<bool> for OtlpMetricSettings {
-    fn from(enabled: bool) -> Self {
-        if enabled {
-            Self::Enabled
-        } else {
-            Self::Disabled
-        }
-    }
-}
-
 impl<T> From<Option<T>> for OtlpMetricSettings
 where
     T: Into<Self>,
@@ -52,19 +42,14 @@ mod test {
     use super::*;
 
     #[test]
-    fn from_bool() {
-        assert_eq!(OtlpMetricSettings::from(true), OtlpMetricSettings::Enabled);
-        assert_eq!(
-            OtlpMetricSettings::from(false),
-            OtlpMetricSettings::Disabled
-        );
+    fn default_is_disabled() {
         assert!(OtlpMetricSettings::default().is_disabled());
     }
 
     #[test]
     fn from_option() {
-        assert!(OtlpMetricSettings::from(Some(true)).is_enabled());
-        assert!(OtlpMetricSettings::from(Some(false)).is_disabled());
-        assert!(OtlpMetricSettings::from(None::<bool>).is_disabled());
+        assert!(OtlpMetricSettings::from(Some(OtlpMetricSettings::Enabled)).is_enabled());
+        assert!(OtlpMetricSettings::from(Some(OtlpMetricSettings::Disabled)).is_disabled());
+        assert!(OtlpMetricSettings::from(None::<OtlpMetricSettings>).is_disabled());
     }
 }
