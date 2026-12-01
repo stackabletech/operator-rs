@@ -17,6 +17,12 @@ use opentelemetry_semantic_conventions::attribute::{
 };
 
 /// The value recorded for an HTTP method the conventions do not list as known.
+///
+/// The [HTTP semantic conventions][1] make `http.request.method` a required attribute and
+/// prescribe `_OTHER` for any method outside the known set, so the attribute is never left out.
+/// It also keeps the attribute's values bounded, because a client can send any method name.
+///
+/// [1]: https://opentelemetry.io/docs/specs/semconv/http/http-spans/
 pub(crate) const OTHER_METHOD: &str = "_OTHER";
 
 /// The method part of a span name for a request whose method is [`OTHER_METHOD`].
