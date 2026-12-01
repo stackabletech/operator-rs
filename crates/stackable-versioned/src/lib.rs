@@ -90,19 +90,26 @@ pub trait TrackingStatus {
 
 // NOTE (@Techassi): This struct represents a rough first draft of how tracking values across
 // CRD versions can be achieved. It might change down the line.
-// FIXME (@Techassi): Ideally we don't serialize empty maps. Further, we shouldn't serialize the
-// changedValues field in the status, if there it is empty. This currently "pollutes" the status
-// with empty JSON objects.
+//
 /// Contains changed values during upgrades and downgrades of CRDs.
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 pub struct ChangedValues {
     /// List of values needed when downgrading to a particular version.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub downgrades: BTreeMap<String, Vec<ChangedValue>>,
 
     /// List of values needed when upgrading to a particular version.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub upgrades: BTreeMap<String, Vec<ChangedValue>>,
     // TODO (@Techassi): Add a version indicator here if we ever decide to change the tracking
     // mechanism.
+}
+
+impl ChangedValues {
+    /// Returns `true` if neither downgrades nor upgrades contain tracked, changed values.
+    pub fn is_empty(&self) -> bool {
+        self.downgrades.is_empty() && self.upgrades.is_empty()
+    }
 }
 
 /// Contains a changed value for a single field of the CRD.
@@ -116,7 +123,7 @@ pub struct ChangedValue {
     // NOTE: This needs to be a JSON value, because the status is stored as JSON. YAML values
     // represent enum variants as tags, which can't be deserialized again after a roundtrip
     // through JSON.
-    #[schemars(schema_with = "raw_object_schema")]
+    #[schemars(schema_with = "raw_any_nullable_value_schema")]
     pub value: serde_json::Value,
 
     /// The value the field was converted to during the downgrade. Only set for fields which
@@ -126,16 +133,16 @@ pub struct ChangedValue {
     /// value. Otherwise, the field was changed by a user in the older version and that change is
     /// kept instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(schema_with = "raw_object_schema")]
+    #[schemars(schema_with = "raw_any_nullable_value_schema")]
     pub downgraded_value: Option<serde_json::Value>,
 }
 
 // TODO (@Techassi): Think about where this should live. Basically this already exists in
 // stackable-operator, but we cannot use it without depending on it which I would like to
 // avoid.
-fn raw_object_schema(_: &mut schemars::generate::SchemaGenerator) -> Schema {
+fn raw_any_nullable_value_schema(_: &mut schemars::generate::SchemaGenerator) -> Schema {
     json_schema!({
-        "type": "object",
+        "nullable": true,
         "x-kubernetes-preserve-unknown-fields": true,
     })
 }
