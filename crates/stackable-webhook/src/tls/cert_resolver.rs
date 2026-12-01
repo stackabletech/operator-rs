@@ -60,6 +60,26 @@ struct CertificateExpiry {
     rotation_deadline: Time,
 }
 
+impl CertificateExpiry {
+    pub fn new(not_after: Time) -> Result<Self> {
+        Ok(Self {
+            not_after,
+            rotation_deadline: Self::rotation_deadline(not_after, *CERTIFICATE_EXPIRY_BUFFER)?,
+        })
+    }
+
+    /// Returns the time at which a certificate expiring at `not_after` should be rotated.
+    fn rotation_deadline(not_after: Time, expiry_buffer: std::time::Duration) -> Result<Time> {
+        // If subtraction underflows (buffer > time since epoch), fall back to
+        // UNIX_EPOCH so that the comparison always triggers rotation.
+        let deadline = not_after.to_unix_duration().saturating_sub(expiry_buffer);
+
+        DateTime::from_unix_duration(deadline)
+            .map(Time::from)
+            .context(ComputeRotationDeadlineSnafu)
+    }
+}
+
 /// This struct serves as [`ResolvesServerCert`] to always hand out the current certificate for TLS
 /// client connections.
 ///
@@ -185,10 +205,7 @@ impl CertificateResolver {
         .context(TokioSpawnBlockingSnafu)??;
 
         let not_after = cert.tbs_certificate().validity().not_after;
-        let expiry = CertificateExpiry {
-            not_after,
-            rotation_deadline: rotation_deadline(not_after, *CERTIFICATE_EXPIRY_BUFFER)?,
-        };
+        let expiry = CertificateExpiry::new(not_after)?;
 
         certificate_tx
             .send(cert)
@@ -197,17 +214,6 @@ impl CertificateResolver {
 
         Ok((certified_key, expiry))
     }
-}
-
-/// Returns the time at which a certificate expiring at `not_after` should be rotated.
-fn rotation_deadline(not_after: Time, expiry_buffer: std::time::Duration) -> Result<Time> {
-    // If subtraction underflows (buffer > time since epoch), fall back to
-    // UNIX_EPOCH so that the comparison always triggers rotation.
-    let deadline = not_after.to_unix_duration().saturating_sub(expiry_buffer);
-
-    DateTime::from_unix_duration(deadline)
-        .map(Time::from)
-        .context(ComputeRotationDeadlineSnafu)
 }
 
 impl ResolvesServerCert for CertificateResolver {
@@ -257,7 +263,7 @@ mod tests {
     fn rotation_deadline_subtracts_expiry_buffer() {
         let not_after =
             Time::from(DateTime::new(2026, 11, 18, 9, 5, 3).expect("date time must be valid"));
-        let deadline = rotation_deadline(not_after, Duration::from_hours(4))
+        let deadline = CertificateExpiry::rotation_deadline(not_after, Duration::from_hours(4))
             .expect("rotation deadline must be valid");
 
         assert_eq!(deadline.to_string(), "2026-11-18T05:05:03Z");
@@ -267,7 +273,7 @@ mod tests {
     fn rotation_deadline_falls_back_to_unix_epoch() {
         let not_after =
             Time::from(DateTime::new(1970, 1, 1, 1, 0, 0).expect("date time must be valid"));
-        let deadline = rotation_deadline(not_after, Duration::from_hours(4))
+        let deadline = CertificateExpiry::rotation_deadline(not_after, Duration::from_hours(4))
             .expect("rotation deadline must be valid");
 
         assert_eq!(deadline.to_string(), "1970-01-01T00:00:00Z");
