@@ -149,7 +149,13 @@ stackable_wait_for_tee() {
 /// background process which still has stdout or stderr open delays the exit by that long. This
 /// has the following consequences for the caller:
 ///
-/// - The caller must not set its own EXIT trap, because it would replace this one.
+/// - The caller must not set its own EXIT trap, because it would replace this one. That includes
+///   the trap of [`manage_vector_shutdown_file_command`] and [`remove_vector_shutdown_file_command`].
+/// - With the EXIT trap, Bash handles SIGTERM even as PID 1 of the container. A SIGTERM that no
+///   TERM trap handles, for example one before `prepare_signal_handlers` of
+///   [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS), exits the script
+///   with status `143` at once instead of being ignored until the termination grace period
+///   expires. Commands still running at that point are killed with the container.
 /// - The shell variable `stackable_tee_pids` and the function `stackable_wait_for_tee` are
 ///   reserved.
 /// - A caller that ends with `exec` replaces Bash, so the trap does not run. That is fine for a
