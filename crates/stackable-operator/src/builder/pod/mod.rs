@@ -368,6 +368,11 @@ impl PodBuilder {
     ///   affinity: {}
     ///   containers:
     ///   - name: container
+    ///     securityContext:
+    ///       allowPrivilegeEscalation: false
+    ///       capabilities:
+    ///         drop:
+    ///         - ALL
     ///     volumeMounts:
     ///     - mountPath: /path/to/volume
     ///       name: listener
@@ -458,6 +463,11 @@ impl PodBuilder {
     ///   affinity: {}
     ///   containers:
     ///   - name: container
+    ///     securityContext:
+    ///       allowPrivilegeEscalation: false
+    ///       capabilities:
+    ///         drop:
+    ///         - ALL
     ///     volumeMounts:
     ///     - mountPath: /path/to/volume
     ///       name: listener

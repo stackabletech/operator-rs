@@ -19,8 +19,9 @@ impl SecurityContextBuilder {
     /// * `allowPrivilegeEscalation: false`
     /// * `capabilities.drop: [ALL]`
     ///
-    /// Neither field exists on [`PodSecurityContext`],
-    /// so both have to be set on every container to take effect.
+    /// Neither field exists on [`PodSecurityContext`], so both have to be set on every container
+    /// to take effect. [`ContainerBuilder::new`](crate::builder::pod::container::ContainerBuilder::new)
+    /// starts every container with them.
     ///
     /// We intentionally don't set `runAsNonRoot` or `seccompProfile`, as we set those in
     /// [`PodSecurityContextBuilder::with_stackable_defaults`] already and don't want to confuse

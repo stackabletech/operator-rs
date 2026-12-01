@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- BREAKING: `ContainerBuilder::new` starts every container with `SecurityContextBuilder::with_stackable_defaults`,
+  so containers set `allowPrivilegeEscalation: false` and drop all capabilities. A container that needs to be
+  privileged or needs a capability has to replace the security context with `ContainerBuilder::security_context`.
+  `podOverrides` that set `privileged: true` or add the `CAP_SYS_ADMIN` capability on a container now produce a Pod
+  that Kubernetes rejects, unless they also set `allowPrivilegeEscalation: true`. A container that runs as root
+  through `podOverrides` no longer has the runtime's default capabilities such as `CHOWN` or `SETUID`.
+  `capabilities.drop: []` in the `podOverrides` restores them.
+
 ## [0.123.0] - 2026-12-02
 
 ### Added

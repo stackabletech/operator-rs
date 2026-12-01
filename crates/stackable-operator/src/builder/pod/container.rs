@@ -11,6 +11,7 @@ use snafu::{ResultExt as _, Snafu};
 use {k8s_openapi::api::core::v1::PodSpec, std::collections::BTreeMap};
 
 use crate::{
+    builder::pod::security::SecurityContextBuilder,
     commons::product_image_selection::ResolvedProductImage,
     validation::{self, is_lowercase_rfc_1123_label},
 };
@@ -65,10 +66,14 @@ pub struct ContainerBuilder {
 }
 
 impl ContainerBuilder {
+    /// The container starts with [`SecurityContextBuilder::with_stackable_defaults`]. A privileged
+    /// container has to replace it via [`Self::security_context`], as Kubernetes rejects
+    /// `privileged: true` together with `allowPrivilegeEscalation: false`.
     pub fn new(name: &str) -> Result<Self> {
         Self::validate_container_name(name)?;
         Ok(Self {
             name: name.to_string(),
+            security_context: Some(SecurityContextBuilder::with_stackable_defaults().build()),
             ..Self::default()
         })
     }
@@ -320,6 +325,7 @@ impl ContainerBuilder {
         self
     }
 
+    /// Replaces the whole security context, including the defaults set by [`Self::new`].
     pub fn security_context(&mut self, context: SecurityContext) -> &mut Self {
         self.security_context = Some(context);
         self
@@ -438,7 +444,7 @@ impl fmt::Display for FieldPathEnvVar {
 
 #[cfg(test)]
 mod tests {
-    use k8s_openapi::api::core::v1::ExecAction;
+    use k8s_openapi::api::core::v1::{Capabilities, ExecAction};
 
     use super::*;
     use crate::{
@@ -449,6 +455,34 @@ mod tests {
         commons::resources::ResourceRequirementsType,
         validation::LOWERCASE_RFC_1123_LABEL_FMT,
     };
+
+    #[test]
+    fn security_context_defaults_and_override() {
+        let container = ContainerBuilder::new("hardened")
+            .expect("valid container name")
+            .build();
+        assert_eq!(
+            container.security_context,
+            Some(SecurityContext {
+                allow_privilege_escalation: Some(false),
+                capabilities: Some(Capabilities {
+                    drop: Some(vec!["ALL".to_owned()]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        );
+
+        let privileged = SecurityContext {
+            privileged: Some(true),
+            ..Default::default()
+        };
+        let container = ContainerBuilder::new("privileged")
+            .expect("valid container name")
+            .security_context(privileged.clone())
+            .build();
+        assert_eq!(container.security_context, Some(privileged));
+    }
 
     #[test]
     fn builder() {
