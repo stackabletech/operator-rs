@@ -4,6 +4,15 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_containers).expe
 ---
 - args:
   - |-
+    {
+    stackable_run_exit_hooks() {
+        if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+            stackable_wait_for_tee
+        fi
+        if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+            stackable_create_vector_shutdown_file
+        fi
+    }
     stackable_wait_for_tee() {
         exec > /dev/null 2>&1
         set +e
@@ -17,7 +26,9 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_containers).expe
         stackable_tee_pids[/stackable/log/git-sync-0/container.stdout.log]=$! &&
         exec 2> >(tee /stackable/log/git-sync-0/container.stderr.log >&2) &&
         stackable_tee_pids[/stackable/log/git-sync-0/container.stderr.log]=$! &&
-        trap stackable_wait_for_tee EXIT
+        stackable_wait_for_tee_shell=$BASHPID &&
+        trap stackable_run_exit_hooks EXIT
+    }
 
     prepare_signal_handlers()
     {

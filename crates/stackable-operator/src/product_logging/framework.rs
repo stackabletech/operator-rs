@@ -120,6 +120,25 @@ pub fn calculate_log_volume_size_limit(max_log_files_size: &[MemoryQuantity]) ->
     log_volume_size_limit.into()
 }
 
+/// Runs the EXIT hooks of [`capture_shell_output`] and [`manage_vector_shutdown_file_command`].
+///
+/// Both commands set the same EXIT trap to this function, so they can be combined in one script
+/// in any order. The `tee` processes are waited for first, so the log files are complete before
+/// Vector is told to shut down.
+///
+/// Each hook only runs in the shell that registered it. A subshell inherits the variables and
+/// functions. If one of the two commands runs in a subshell, the trap it installs there would
+/// otherwise also run the other command's hook when the subshell exits, for example shut down
+/// Vector too early.
+const RUN_EXIT_HOOKS_FUNCTION: &str = r#"stackable_run_exit_hooks() {
+    if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+        stackable_wait_for_tee
+    fi
+    if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+        stackable_create_vector_shutdown_file
+    fi
+}"#;
+
 /// Waits for the `tee` processes in `stackable_tee_pids`, at most for five seconds.
 ///
 /// Redirecting to /dev/null closes the shell's ends of the pipes, so tee reads EOF once no child
@@ -149,15 +168,16 @@ stackable_wait_for_tee() {
 /// background process which still has stdout or stderr open delays the exit by that long. This
 /// has the following consequences for the caller:
 ///
-/// - The caller must not set its own EXIT trap, because it would replace this one. That includes
-///   the trap of [`manage_vector_shutdown_file_command`] and [`remove_vector_shutdown_file_command`].
+/// - The caller must not set its own EXIT trap, because it would replace this one. The trap is
+///   shared with [`manage_vector_shutdown_file_command`] and [`remove_vector_shutdown_file_command`],
+///   so these can be combined with this command in any order.
 /// - With the EXIT trap, Bash handles SIGTERM even as PID 1 of the container. A SIGTERM that no
 ///   TERM trap handles, for example one before `prepare_signal_handlers` of
 ///   [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS), exits the script
 ///   with status `143` at once instead of being ignored until the termination grace period
 ///   expires. Commands still running at that point are killed with the container.
-/// - The shell variable `stackable_tee_pids` and the function `stackable_wait_for_tee` are
-///   reserved.
+/// - The shell variables `stackable_tee_pids` and `stackable_wait_for_tee_shell` and the
+///   functions `stackable_wait_for_tee` and `stackable_run_exit_hooks` are reserved.
 /// - A caller that ends with `exec` replaces Bash, so the trap does not run. That is fine for a
 ///   long-running process, but a short-lived one can lose the end of its output.
 ///
@@ -269,7 +289,8 @@ pub fn capture_shell_output(
     }
 
     if uses_tee {
-        commands.push("trap stackable_wait_for_tee EXIT".into());
+        commands.push("stackable_wait_for_tee_shell=$BASHPID".into());
+        commands.push("trap stackable_run_exit_hooks EXIT".into());
     }
 
     if commands.is_empty() {
@@ -281,9 +302,13 @@ pub fn capture_shell_output(
     let commands = commands.join(" &&\n    ");
 
     if uses_tee {
+        // The output has several commands on separate lines. The group makes a `&&` before or
+        // after it apply to all of them.
         // `-g`, because a caller can run this command inside a function, and the EXIT trap needs
         // the array after that function has returned.
-        format!("{WAIT_FOR_TEE_FUNCTION}\ndeclare -gA stackable_tee_pids\n{commands}")
+        format!(
+            "{{\n{RUN_EXIT_HOOKS_FUNCTION}\n{WAIT_FOR_TEE_FUNCTION}\ndeclare -gA stackable_tee_pids\n{commands}\n}}"
+        )
     } else {
         commands
     }
@@ -1585,11 +1610,20 @@ touch {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE}"
 /// The command must be executed in the top-level shell of the script which owns the lifetime of
 /// the Vector container. In a subshell, the trap would fire when the subshell exits and shut down
 /// Vector too early. The script must not install another `EXIT` trap, because it would replace
-/// this one.
+/// this one. The trap is shared with [`capture_shell_output`], so both can be combined in one
+/// script in any order. The shell variable `stackable_vector_shutdown_shell` and the functions
+/// `stackable_create_vector_shutdown_file` and `stackable_run_exit_hooks` are reserved.
 pub fn manage_vector_shutdown_file_command(stackable_log_dir: &str) -> String {
     format!(
-        "rm -f {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE} && \
-trap '{create_shutdown_file_command}' EXIT",
+        "{{
+{RUN_EXIT_HOOKS_FUNCTION}
+stackable_create_vector_shutdown_file() {{
+    {create_shutdown_file_command}
+}}
+rm -f {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE} &&
+    stackable_vector_shutdown_shell=$BASHPID &&
+    trap stackable_run_exit_hooks EXIT
+}}",
         create_shutdown_file_command = create_vector_shutdown_file_command(stackable_log_dir),
     )
 }
@@ -1756,6 +1790,15 @@ mod tests {
         LogLevel::INFO,
         LogLevel::INFO,
         indoc! {"
+            {
+            stackable_run_exit_hooks() {
+                if [[ ${stackable_wait_for_tee_shell-} == \"$BASHPID\" ]]; then
+                    stackable_wait_for_tee
+                fi
+                if [[ ${stackable_vector_shutdown_shell-} == \"$BASHPID\" ]]; then
+                    stackable_create_vector_shutdown_file
+                fi
+            }
             stackable_wait_for_tee() {
                 exec > /dev/null 2>&1
                 set +e
@@ -1769,12 +1812,23 @@ mod tests {
                 stackable_tee_pids[/log/test/container.stdout.log]=$! &&
                 exec 2> >(tee /log/test/container.stderr.log >&2) &&
                 stackable_tee_pids[/log/test/container.stderr.log]=$! &&
-                trap stackable_wait_for_tee EXIT"}
+                stackable_wait_for_tee_shell=$BASHPID &&
+                trap stackable_run_exit_hooks EXIT
+            }"}
     )]
     #[case::console_and_file_only_for_errors(
         LogLevel::INFO,
         LogLevel::ERROR,
         indoc! {"
+            {
+            stackable_run_exit_hooks() {
+                if [[ ${stackable_wait_for_tee_shell-} == \"$BASHPID\" ]]; then
+                    stackable_wait_for_tee
+                fi
+                if [[ ${stackable_vector_shutdown_shell-} == \"$BASHPID\" ]]; then
+                    stackable_create_vector_shutdown_file
+                fi
+            }
             stackable_wait_for_tee() {
                 exec > /dev/null 2>&1
                 set +e
@@ -1786,7 +1840,9 @@ mod tests {
             mkdir --parents /log/test &&
                 exec 2> >(tee /log/test/container.stderr.log >&2) &&
                 stackable_tee_pids[/log/test/container.stderr.log]=$! &&
-                trap stackable_wait_for_tee EXIT"}
+                stackable_wait_for_tee_shell=$BASHPID &&
+                trap stackable_run_exit_hooks EXIT
+            }"}
     )]
     #[case::file_only(
         LogLevel::NONE,
@@ -1910,6 +1966,172 @@ mod tests {
             first_line.contains("/test/container.stderr.log"),
             "first line of the stderr log: {first_line:?}"
         );
+    }
+
+    struct RunWithBothHooks {
+        status: std::process::ExitStatus,
+        duration: std::time::Duration,
+        log_dir: tempfile::TempDir,
+    }
+
+    impl RunWithBothHooks {
+        fn stdout_log_path(&self) -> std::path::PathBuf {
+            self.log_dir
+                .path()
+                .join("test")
+                .join("container.stdout.log")
+        }
+
+        fn stdout_log(&self) -> String {
+            std::fs::read_to_string(self.stdout_log_path()).unwrap_or_default()
+        }
+
+        fn shutdown_file_path(&self) -> std::path::PathBuf {
+            self.log_dir.path().join(VECTOR_LOG_DIR).join(SHUTDOWN_FILE)
+        }
+    }
+
+    /// Runs the script that `build_script` builds from the output capturing command, the Vector
+    /// shutdown file command and the log directory, like a product container does.
+    fn run_with_both_hooks(
+        build_script: impl FnOnce(&str, &str, &str) -> String,
+    ) -> RunWithBothHooks {
+        let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
+        let log_dir_path = log_dir
+            .path()
+            .to_str()
+            .expect("the temporary directory path is valid UTF-8")
+            .to_owned();
+        let capture = capture_shell_output(
+            &log_dir_path,
+            "test",
+            &shell_log_config(LogLevel::INFO, LogLevel::INFO),
+        );
+        let manage = manage_vector_shutdown_file_command(&log_dir_path);
+
+        let start = std::time::Instant::now();
+        let status = std::process::Command::new("bash")
+            .args([
+                "-euo",
+                "pipefail",
+                "-c",
+                &build_script(&capture, &manage, &log_dir_path),
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("bash can be started");
+
+        RunWithBothHooks {
+            status,
+            duration: start.elapsed(),
+            log_dir,
+        }
+    }
+
+    #[rstest]
+    #[case::capture_first(true)]
+    #[case::vector_first(false)]
+    fn both_exit_hooks_run_in_any_order(#[case] capture_first: bool) {
+        let run = run_with_both_hooks(|capture, manage, _| {
+            let (first, second) = if capture_first {
+                (capture, manage)
+            } else {
+                (manage, capture)
+            };
+            format!("{first}\n{second}\necho output\nexit 3")
+        });
+
+        assert_eq!(Some(3), run.status.code());
+        assert_eq!("output\n", run.stdout_log());
+        assert!(run.shutdown_file_path().exists());
+    }
+
+    #[test]
+    fn vector_shutdown_file_is_created_after_the_output_is_captured() {
+        // The background process keeps the pipes to tee open for a second after the script ends.
+        let run = run_with_both_hooks(|capture, manage, _| {
+            format!("{manage}\n{capture}\n(sleep 1; echo late) &\necho output")
+        });
+
+        assert!(run.status.success());
+        assert_eq!("output\nlate\n", run.stdout_log());
+        let modified = |path: std::path::PathBuf| {
+            std::fs::metadata(path)
+                .and_then(|metadata| metadata.modified())
+                .expect("the file exists")
+        };
+        assert!(modified(run.shutdown_file_path()) >= modified(run.stdout_log_path()));
+    }
+
+    #[test]
+    fn output_capturing_in_a_subshell_does_not_shut_down_vector() {
+        let run = run_with_both_hooks(|capture, manage, log_dir| {
+            formatdoc! {"
+                {manage}
+                (
+                {capture}
+                echo inner
+                )
+                [ -e {log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE} ] && echo early > {log_dir}/early
+                echo output"
+            }
+        });
+
+        assert!(run.status.success());
+        assert!(!run.log_dir.path().join("early").exists());
+        assert!(run.shutdown_file_path().exists());
+    }
+
+    #[test]
+    fn both_exit_hooks_run_with_output_capturing_inside_a_function() {
+        let run = run_with_both_hooks(|capture, manage, _| {
+            format!("{manage}\nstart_capture() {{\n{capture}\n}}\nstart_capture\necho output")
+        });
+
+        assert!(run.status.success());
+        assert!(run.duration < std::time::Duration::from_secs(4));
+        assert_eq!("output\n", run.stdout_log());
+        assert!(run.shutdown_file_path().exists());
+    }
+
+    #[rstest]
+    #[case::output_capturing(true)]
+    #[case::vector_shutdown(false)]
+    fn whole_command_is_skipped_when_chained_after_a_failure(#[case] output_capturing: bool) {
+        let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
+        let log_dir_path = log_dir
+            .path()
+            .to_str()
+            .expect("the temporary directory path is valid UTF-8");
+        let (command, created_path) = if output_capturing {
+            (
+                capture_shell_output(
+                    log_dir_path,
+                    "test",
+                    &shell_log_config(LogLevel::INFO, LogLevel::INFO),
+                ),
+                log_dir.path().join("test"),
+            )
+        } else {
+            (
+                manage_vector_shutdown_file_command(log_dir_path),
+                log_dir.path().join(VECTOR_LOG_DIR),
+            )
+        };
+
+        let output = std::process::Command::new("bash")
+            .args(["-c", &format!("false && {command}\necho after")])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("bash can be started");
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(Some(0), output.status.code(), "stderr: {stderr}");
+        assert_eq!("after\n", String::from_utf8_lossy(&output.stdout));
+        assert!(!stderr.contains("command not found"), "stderr: {stderr}");
+        assert!(!created_path.exists());
     }
 
     #[test]

@@ -45,8 +45,9 @@ All notable changes to this project will be documented in this file.
 - `product_logging::framework::capture_shell_output` no longer loses the output of short-lived
   containers such as init containers. When stdout or stderr go to the console and to a file, the
   generated command now sets an EXIT trap that waits up to five seconds for its `tee` processes.
-  Callers must not set their own EXIT trap. With the trap, Bash handles SIGTERM even as PID 1, so a
-  container without a TERM trap stops at once on Pod deletion instead of running until the
+  Callers must not set their own EXIT trap. `manage_vector_shutdown_file_command` and
+  `remove_vector_shutdown_file_command` share it. With the trap, Bash handles SIGTERM even as PID 1,
+  so a container without a TERM trap stops at once on Pod deletion instead of running until the
   termination grace period expires ([#1336]).
 
 ### Deprecated

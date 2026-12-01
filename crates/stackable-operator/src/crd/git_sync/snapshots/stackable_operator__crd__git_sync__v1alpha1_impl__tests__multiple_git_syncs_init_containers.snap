@@ -4,6 +4,15 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
 ---
 - args:
   - |-
+    {
+    stackable_run_exit_hooks() {
+        if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+            stackable_wait_for_tee
+        fi
+        if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+            stackable_create_vector_shutdown_file
+        fi
+    }
     stackable_wait_for_tee() {
         exec > /dev/null 2>&1
         set +e
@@ -17,7 +26,9 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
         stackable_tee_pids[/stackable/log/git-sync-0-init/container.stdout.log]=$! &&
         exec 2> >(tee /stackable/log/git-sync-0-init/container.stderr.log >&2) &&
         stackable_tee_pids[/stackable/log/git-sync-0-init/container.stderr.log]=$! &&
-        trap stackable_wait_for_tee EXIT
+        stackable_wait_for_tee_shell=$BASHPID &&
+        trap stackable_run_exit_hooks EXIT
+    }
     /stackable/git-sync --depth=1 --git-config='safe.directory:/tmp/git' --link=current --one-time=true --period=20s --ref=main --repo=https://github.com/stackabletech/repo1 --root=/tmp/git
   command:
   - /bin/bash
@@ -49,6 +60,15 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
     name: extra-volume
 - args:
   - |-
+    {
+    stackable_run_exit_hooks() {
+        if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+            stackable_wait_for_tee
+        fi
+        if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+            stackable_create_vector_shutdown_file
+        fi
+    }
     stackable_wait_for_tee() {
         exec > /dev/null 2>&1
         set +e
@@ -62,7 +82,9 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
         stackable_tee_pids[/stackable/log/git-sync-1-init/container.stdout.log]=$! &&
         exec 2> >(tee /stackable/log/git-sync-1-init/container.stderr.log >&2) &&
         stackable_tee_pids[/stackable/log/git-sync-1-init/container.stderr.log]=$! &&
-        trap stackable_wait_for_tee EXIT
+        stackable_wait_for_tee_shell=$BASHPID &&
+        trap stackable_run_exit_hooks EXIT
+    }
     /stackable/git-sync --depth=3 --git-config='safe.directory:/tmp/git,http.sslCAInfo:/tmp/ca-cert/ca.crt' --link=current --one-time=true --period=60s --ref=trunk --repo=https://github.com/stackabletech/repo2 --rev=HEAD --root=/tmp/git
   command:
   - /bin/bash
@@ -99,6 +121,15 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
     name: extra-volume
 - args:
   - |-
+    {
+    stackable_run_exit_hooks() {
+        if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+            stackable_wait_for_tee
+        fi
+        if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+            stackable_create_vector_shutdown_file
+        fi
+    }
     stackable_wait_for_tee() {
         exec > /dev/null 2>&1
         set +e
@@ -112,7 +143,9 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
         stackable_tee_pids[/stackable/log/git-sync-2-init/container.stdout.log]=$! &&
         exec 2> >(tee /stackable/log/git-sync-2-init/container.stderr.log >&2) &&
         stackable_tee_pids[/stackable/log/git-sync-2-init/container.stderr.log]=$! &&
-        trap stackable_wait_for_tee EXIT
+        stackable_wait_for_tee_shell=$BASHPID &&
+        trap stackable_run_exit_hooks EXIT
+    }
     /stackable/git-sync --depth=1 --git-config='safe.directory:/tmp/git,key:value,safe.directory:/safe-dir' --link=current --one-time=true --period=20s --ref=feat/git-sync --repo=https://github.com/stackabletech/repo3 --root=/tmp/git
   command:
   - /bin/bash
