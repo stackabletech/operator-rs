@@ -42,6 +42,7 @@ mod inputs {
         // mod scale;
         // mod selectable;
         // mod shortnames;
+        // mod skip_from_module;
         // mod skip_from_version;
         // mod submodule;
     }
