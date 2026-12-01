@@ -617,14 +617,16 @@ mod tests {
 
         insta::assert_snapshot!(
             "multiple_git_syncs_containers",
-            yaml_serde::to_string(&git_sync_resources.git_sync_containers).unwrap()
+            yaml_serde::to_string(&git_sync_resources.git_sync_containers)
+                .expect("containers must serialize to YAML")
         );
 
         assert_eq!(3, git_sync_resources.git_sync_init_containers.len());
 
         insta::assert_snapshot!(
             "multiple_git_syncs_init_containers",
-            yaml_serde::to_string(&git_sync_resources.git_sync_init_containers).unwrap()
+            yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
+                .expect("containers must serialize to YAML")
         );
 
         assert_eq!(3, git_sync_resources.git_content_volumes.len());
@@ -753,14 +755,16 @@ name: content-from-git-2
 
         insta::assert_snapshot!(
             "git_sync_ssh_containers",
-            yaml_serde::to_string(&git_sync_resources.git_sync_containers).unwrap()
+            yaml_serde::to_string(&git_sync_resources.git_sync_containers)
+                .expect("containers must serialize to YAML")
         );
 
         assert_eq!(1, git_sync_resources.git_sync_init_containers.len());
 
         insta::assert_snapshot!(
             "git_sync_ssh_init_containers",
-            yaml_serde::to_string(&git_sync_resources.git_sync_init_containers).unwrap()
+            yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
+                .expect("containers must serialize to YAML")
         );
 
         assert_eq!(1, git_sync_resources.git_content_volumes.len());
@@ -858,14 +862,16 @@ secret:
 
         insta::assert_snapshot!(
             "git_sync_ca_cert_containers",
-            yaml_serde::to_string(&git_sync_resources.git_sync_containers).unwrap()
+            yaml_serde::to_string(&git_sync_resources.git_sync_containers)
+                .expect("containers must serialize to YAML")
         );
 
         assert_eq!(1, git_sync_resources.git_sync_init_containers.len());
 
         insta::assert_snapshot!(
             "git_sync_ca_cert_init_containers",
-            yaml_serde::to_string(&git_sync_resources.git_sync_init_containers).unwrap()
+            yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
+                .expect("containers must serialize to YAML")
         );
 
         assert_eq!(1, git_sync_resources.git_content_volumes.len());

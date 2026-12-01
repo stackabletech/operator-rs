@@ -1,6 +1,6 @@
 ---
 source: crates/stackable-operator/src/crd/git_sync/v1alpha2_impl.rs
-expression: "yaml_serde::to_string(&git_sync_resources.git_sync_containers).unwrap()"
+expression: "yaml_serde::to_string(&git_sync_resources.git_sync_containers).expect(\"containers must serialize to YAML\")"
 ---
 - args:
   - |-
