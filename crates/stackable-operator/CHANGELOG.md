@@ -8,9 +8,9 @@ All notable changes to this project will be documented in this file.
 
 - Add `utils::crds::raw_any_nullable_value_schema`, which accepts any JSON value (not only objects) ([#1326]).
 - BREAKING: Add the `--otel-metric-exporter-enabled` CLI argument (env: `OTEL_METRIC_EXPORTER_ENABLED`)
-  to `ProductOperatorRun`. The new field on `ProductOperatorRun::telemetry` (`TelemetryOptions`)
-  breaks struct literals of it. See the
-  [stackable-telemetry changelog](../stackable-telemetry/CHANGELOG.md#unreleased) ([#1332]).
+  to `CommonOptions`, and so to `RunArguments`. The new field on `CommonOptions::telemetry`
+  (`TelemetryOptions`) breaks struct literals of it. See the
+  [stackable-telemetry changelog](../stackable-telemetry/CHANGELOG.md#X.X.X) ([#1332]).
 
 ### Changed
 
