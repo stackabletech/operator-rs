@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-02
+
 ### Changed
 
 - Bump `rsa` to 0.10.0, which fixes the Marvin attack (RUSTSEC-2023-0071) ([#1327]).

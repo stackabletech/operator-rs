@@ -3834,7 +3834,7 @@ dependencies = [
 
 [[package]]
 name = "stackable-certs"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "const-oid",
  "ecdsa",
@@ -3857,7 +3857,7 @@ dependencies = [
 
 [[package]]
 name = "stackable-operator"
-version = "0.122.0"
+version = "0.123.0"
 dependencies = [
  "base16ct",
  "base64 0.23.1",
@@ -3961,7 +3961,7 @@ dependencies = [
 
 [[package]]
 name = "stackable-versioned"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "insta",
  "k8s-openapi",
@@ -3975,7 +3975,7 @@ dependencies = [
 
 [[package]]
 name = "stackable-versioned-macros"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "convert_case",
  "darling 0.24.1",
