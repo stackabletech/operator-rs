@@ -16,7 +16,8 @@ All notable changes to this project will be documented in this file.
 - Set `service.instance.id` on the OTLP resource to a random UUID per process, so replicas of the
   same service export separate metric series. `OTEL_RESOURCE_ATTRIBUTES` overrides it ([#1332]).
 - Record the `http.server.request.duration` histogram defined by the HTTP metric semantic
-  conventions in `AxumTraceLayer`. It has no client addresses, headers or raw paths ([#1333]).
+  conventions in `AxumTraceLayer`. It has no client addresses, raw paths or header values beyond
+  an `http` or `https` scheme ([#1333]).
   - Add `TraceLayer::with_meter` to record through a given meter. Without it, the histogram comes
     from the global meter provider when the layer is applied, so build the router after
     `Tracing::init`.

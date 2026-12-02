@@ -151,9 +151,10 @@ impl TraceLayer {
     /// Sets the `url.scheme` that spans and metric record for a request without a `Forwarded` or
     /// `X-Forwarded-Proto` header naming `http` or `https`.
     ///
-    /// Defaults to `http`. A server terminating TLS sets `https`. The scheme in the request URI is
-    /// never used, because the client controls it and it is empty for the usual origin-form
-    /// request.
+    /// Defaults to `http`. A server terminating TLS sets `https`. The headers are honoured without
+    /// checking that a proxy set them, so unless a proxy in front replaces them, any client can
+    /// switch the recorded scheme between `http` and `https`. The scheme in the request URI is
+    /// never used, because it is empty for the usual origin-form request.
     pub fn with_url_scheme(mut self, url_scheme: &'static str) -> Self {
         self.url_scheme = url_scheme;
         self
