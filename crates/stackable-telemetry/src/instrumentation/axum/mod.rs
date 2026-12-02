@@ -59,14 +59,6 @@ const OTEL_KIND: &str = "otel.kind";
 const OTEL_TRACE_ID_FROM: &str = "opentelemetry.trace_id.from";
 const OTEL_TRACE_ID_TO: &str = "opentelemetry.trace_id.to";
 
-const METER_NAME: &str = "stackable-telemetry";
-const DEFAULT_URL_SCHEME: &str = "http";
-
-/// The bucket boundaries the HTTP metric conventions advise for `http.server.request.duration`.
-const REQUEST_DURATION_BOUNDARIES: [f64; 14] = [
-    0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
-];
-
 /// A Tower [`Layer`][1] which decorates [`TraceService`].
 ///
 /// Besides the span, every request is recorded in the `http.server.request.duration` histogram,
@@ -110,7 +102,7 @@ impl Default for TraceLayer {
     fn default() -> Self {
         Self {
             opt_in: false,
-            url_scheme: DEFAULT_URL_SCHEME,
+            url_scheme: Self::DEFAULT_URL_SCHEME,
             meter: None,
         }
     }
@@ -122,7 +114,7 @@ impl<S> Layer<S> for TraceLayer {
     fn layer(&self, inner: S) -> Self::Service {
         let meter = self.meter.clone().unwrap_or_else(|| {
             opentelemetry::global::meter_with_scope(
-                InstrumentationScope::builder(METER_NAME)
+                InstrumentationScope::builder(Self::METER_NAME)
                     .with_version(env!("CARGO_PKG_VERSION"))
                     .build(),
             )
@@ -132,12 +124,19 @@ impl<S> Layer<S> for TraceLayer {
             inner,
             opt_in: self.opt_in,
             url_scheme: self.url_scheme,
-            request_duration: request_duration_histogram(&meter),
+            request_duration_histogram: Self::request_duration_histogram(&meter),
         }
     }
 }
 
 impl TraceLayer {
+    const DEFAULT_URL_SCHEME: &str = "http";
+    const METER_NAME: &str = "stackable-telemetry";
+    /// The bucket boundaries the HTTP metric conventions advise for `http.server.request.duration`.
+    const REQUEST_DURATION_BOUNDARIES: [f64; 14] = [
+        0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
+    ];
+
     /// Creates a new default trace layer.
     pub fn new() -> Self {
         Self::default()
@@ -165,15 +164,15 @@ impl TraceLayer {
         self.opt_in = true;
         self
     }
-}
 
-fn request_duration_histogram(meter: &Meter) -> Histogram<f64> {
-    meter
-        .f64_histogram(opentelemetry_semantic_conventions::metric::HTTP_SERVER_REQUEST_DURATION)
-        .with_unit("s")
-        .with_description("Duration of HTTP server requests.")
-        .with_boundaries(REQUEST_DURATION_BOUNDARIES.to_vec())
-        .build()
+    fn request_duration_histogram(meter: &Meter) -> Histogram<f64> {
+        meter
+            .f64_histogram(semconv::metric::HTTP_SERVER_REQUEST_DURATION)
+            .with_unit("s")
+            .with_description("Duration of HTTP server requests.")
+            .with_boundaries(Self::REQUEST_DURATION_BOUNDARIES.to_vec())
+            .build()
+    }
 }
 
 /// A Tower [`Service`] which injects Span Context into HTTP Response Headers and records the
@@ -183,7 +182,7 @@ pub struct TraceService<S> {
     inner: S,
     opt_in: bool,
     url_scheme: &'static str,
-    request_duration: Histogram<f64>,
+    request_duration_histogram: Histogram<f64>,
 }
 
 impl<S> Service<Request> for TraceService<S>
@@ -204,7 +203,7 @@ where
     }
 
     fn call(&mut self, req: Request) -> Self::Future {
-        let started = Instant::now();
+        let start_time = Instant::now();
         let request_attributes =
             attributes::ServerRequestAttributes::from_request(&req, self.url_scheme);
         let span = Span::from_request(&req, &request_attributes, self.opt_in);
@@ -217,24 +216,28 @@ where
         ResponseFuture {
             future,
             span,
-            request_duration: self.request_duration.clone(),
+            request_duration_histogram: self.request_duration_histogram.clone(),
             request_attributes: Some(request_attributes),
-            started,
+            start_time,
         }
     }
 }
 
 /// This future contains the inner service future and the current [`Span`].
+///
+/// It implements `PinnedDrop` so that a request whose future is dropped before it produced a
+/// response, for example because the client gave up, is still recorded in the request duration.
+/// `poll` alone only runs for requests that complete.
 #[pin_project(PinnedDrop)]
 pub struct ResponseFuture<F> {
     #[pin]
     pub(crate) future: F,
     pub(crate) span: Span,
-    pub(crate) request_duration: Histogram<f64>,
-    // Taken when the duration is recorded, either when the response is ready or when the future is
-    // dropped before that, so it is recorded exactly once.
+    pub(crate) request_duration_histogram: Histogram<f64>,
+    // `Some` until the duration is recorded. `poll` takes it when the response is ready, so the drop
+    // that follows a completed request finds `None` and does not record the request a second time.
     pub(crate) request_attributes: Option<attributes::ServerRequestAttributes>,
-    pub(crate) started: Instant,
+    pub(crate) start_time: Instant,
 }
 
 impl<F, E> Future for ResponseFuture<F>
@@ -262,8 +265,8 @@ where
                 Err(_) => attributes::RequestOutcome::Failed(std::any::type_name::<E>()),
             };
             let key_values = request_attributes.into_key_values(outcome);
-            this.request_duration
-                .record(this.started.elapsed().as_secs_f64(), &key_values);
+            this.request_duration_histogram
+                .record(this.start_time.elapsed().as_secs_f64(), &key_values);
         }
 
         Poll::Ready(result)
@@ -277,8 +280,8 @@ impl<F> PinnedDrop for ResponseFuture<F> {
         if let Some(request_attributes) = this.request_attributes.take() {
             let key_values =
                 request_attributes.into_key_values(attributes::RequestOutcome::Cancelled);
-            this.request_duration
-                .record(this.started.elapsed().as_secs_f64(), &key_values);
+            this.request_duration_histogram
+                .record(this.start_time.elapsed().as_secs_f64(), &key_values);
         }
     }
 }

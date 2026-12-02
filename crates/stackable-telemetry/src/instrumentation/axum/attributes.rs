@@ -45,7 +45,7 @@ pub(crate) fn http_request_method(method: &Method) -> &'static str {
         Method::POST => "POST",
         Method::PUT => "PUT",
         Method::TRACE => "TRACE",
-        _ if method.as_str() == "QUERY" => "QUERY",
+        Method::QUERY => "QUERY",
         _ => OTHER_METHOD,
     }
 }
@@ -210,10 +210,7 @@ mod test {
     #[test]
     fn known_methods_keep_their_name() {
         assert_eq!(http_request_method(&Method::GET), "GET");
-        assert_eq!(
-            http_request_method(&Method::from_bytes(b"QUERY").expect("valid method")),
-            "QUERY"
-        );
+        assert_eq!(http_request_method(&Method::QUERY), "QUERY");
     }
 
     #[test]
