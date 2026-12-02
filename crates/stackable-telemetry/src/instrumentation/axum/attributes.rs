@@ -1,20 +1,25 @@
 //! Conversion of HTTP requests and responses into the attribute values defined by the
 //! [HTTP semantic conventions][1].
 //!
-//! [`TraceLayer`](super::TraceLayer) records its spans and its `http.server.request.duration`
-//! metric from the same [`ServerRequestAttributes`], so both have the same method, scheme, route
-//! and protocol version for a request.
+//! [`TraceLayer`](super::TraceLayer) reads the values for its spans and its
+//! `http.server.request.duration` metric through [`RequestExt`], which uses these
+//! functions, so both have the same method, scheme, route and protocol version for a request.
 //!
 //! [1]: https://opentelemetry.io/docs/specs/semconv/http/
 use axum::{
-    extract::{MatchedPath, Request},
-    http::{Method, StatusCode, Version},
+    extract::Request,
+    http::{
+        HeaderMap, Method, StatusCode, Version,
+        header::{FORWARDED, HeaderName},
+    },
 };
 use opentelemetry::KeyValue;
 use opentelemetry_semantic_conventions::attribute::{
     ERROR_TYPE, HTTP_REQUEST_METHOD, HTTP_RESPONSE_STATUS_CODE, HTTP_ROUTE,
     NETWORK_PROTOCOL_VERSION, URL_SCHEME,
 };
+
+use super::RequestExt;
 
 /// The value recorded for an HTTP method the conventions do not list as known.
 ///
@@ -30,6 +35,8 @@ const OTHER_METHOD_SPAN_NAME: &str = "HTTP";
 
 /// The `error.type` recorded for a request whose future was dropped before it produced a response.
 pub(crate) const CANCELLED_ERROR_TYPE: &str = "cancelled";
+
+const X_FORWARDED_PROTO: HeaderName = HeaderName::from_static("x-forwarded-proto");
 
 /// Returns the `http.request.method` value: the method name for the methods the conventions list
 /// as known, [`OTHER_METHOD`] for any other, so that a client cannot create unbounded attribute
@@ -63,16 +70,42 @@ pub(crate) fn network_protocol_version(version: Version) -> Option<&'static str>
     }
 }
 
-/// Returns the `http.route` value: the route template axum matched, never the raw path.
+/// Returns the scheme of the original client request from the `Forwarded` (`proto=`) or the
+/// `X-Forwarded-Proto` header.
 ///
-/// Axum inserts [`MatchedPath`] while routing, so it is only present for a layer added through
-/// `Router::layer` or `Router::route_layer`, and only for requests a route matched. A layer that
-/// wraps the whole `Router` as a service, and the router's fallback, see no route.
-pub(crate) fn http_route(request: &Request) -> Option<&str> {
-    request
-        .extensions()
-        .get::<MatchedPath>()
-        .map(MatchedPath::as_str)
+/// A client can set these headers itself, so only `http` and `https` are accepted to avoid
+/// complicated sanitization.
+/// Priority: `Forwarded` > `x-forwarded-proto`.
+pub(crate) fn forwarded_url_scheme(headers: &HeaderMap) -> Option<&'static str> {
+    let proto = forwarded_proto(headers).or_else(|| first_value(headers, X_FORWARDED_PROTO))?;
+    known_url_scheme(proto)
+}
+
+/// Returns the `proto` parameter of the first element of the `Forwarded` header.
+fn forwarded_proto(headers: &HeaderMap) -> Option<&str> {
+    let first_element = first_value(headers, FORWARDED)?;
+    first_element.split(';').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        key.trim()
+            .eq_ignore_ascii_case("proto")
+            .then(|| value.trim().trim_matches('"'))
+    })
+}
+
+/// Returns the first comma-separated value of the header `name`.
+fn first_value(headers: &HeaderMap, name: HeaderName) -> Option<&str> {
+    let value = headers.get(name)?.to_str().ok()?;
+    value.split(',').next().map(str::trim)
+}
+
+fn known_url_scheme(scheme: &str) -> Option<&'static str> {
+    if scheme.eq_ignore_ascii_case("https") {
+        Some("https")
+    } else if scheme.eq_ignore_ascii_case("http") {
+        Some("http")
+    } else {
+        None
+    }
 }
 
 /// Returns the span name the conventions define for a server request: `{method} {http.route}`, or
@@ -109,61 +142,28 @@ pub(crate) enum RequestOutcome {
     Cancelled,
 }
 
-/// The attributes of a request that both the per-request span of [`TraceLayer`](super::TraceLayer)
-/// and its `http.server.request.duration` metric have.
+/// The attributes of a request that the `http.server.request.duration` metric has, taken when the
+/// request arrives, because the request itself moves into the inner service.
 ///
 /// It contains only attributes the conventions list for the metric, which excludes client
-/// addresses, headers and the raw URL. [`ServerRequestAttributes::from_request`] is the only way to
-/// create one, so the method is a known method or `_OTHER`, the protocol version is one the
-/// conventions name, and the route is the template axum matched.
+/// addresses, headers and the raw URL. [`ServerRequestAttributes::from_request`] reads them through
+/// [`RequestExt`], the same source the span uses.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ServerRequestAttributes {
-    /// `http.request.method`, see [`http_request_method`].
+pub(crate) struct ServerRequestAttributes {
     method: &'static str,
-
-    /// `url.scheme`.
     scheme: &'static str,
-
-    /// `http.route`, see [`http_route`].
     route: Option<String>,
-
-    /// `network.protocol.version`, see [`network_protocol_version`].
     protocol_version: Option<&'static str>,
 }
 
 impl ServerRequestAttributes {
-    /// Extracts the attributes from `request`, with `scheme` as the scheme the server listens with.
-    ///
-    /// The scheme in the request URI is ignored: the client controls it, through the HTTP/2
-    /// `:scheme` pseudo-header or an HTTP/1 request in absolute form, and a value taken from it
-    /// would let any client create new metric time series.
-    pub fn from_request(request: &Request, scheme: &'static str) -> Self {
+    pub(crate) fn from_request(request: &Request) -> Self {
         Self {
-            method: http_request_method(request.method()),
-            scheme,
-            route: http_route(request).map(str::to_owned),
-            protocol_version: network_protocol_version(request.version()),
+            method: request.http_request_method(),
+            scheme: request.url_scheme(),
+            route: request.http_route().map(str::to_owned),
+            protocol_version: request.network_protocol_version(),
         }
-    }
-
-    /// `http.request.method`, see [`http_request_method`].
-    pub(crate) fn method(&self) -> &'static str {
-        self.method
-    }
-
-    /// `url.scheme`.
-    pub(crate) fn scheme(&self) -> &'static str {
-        self.scheme
-    }
-
-    /// `http.route`, see [`http_route`].
-    pub(crate) fn route(&self) -> Option<&str> {
-        self.route.as_deref()
-    }
-
-    /// `network.protocol.version`, see [`network_protocol_version`].
-    pub(crate) fn protocol_version(&self) -> Option<&'static str> {
-        self.protocol_version
     }
 
     /// Returns the metric attributes, completed with the status or error of `outcome`.
@@ -240,29 +240,57 @@ mod test {
             .body(Body::empty())
             .expect("valid request");
 
-        let attributes = ServerRequestAttributes::from_request(&request, "https");
+        let attributes = ServerRequestAttributes::from_request(&request);
 
         assert_eq!(
             attributes,
             ServerRequestAttributes {
                 method: "GET",
-                scheme: "https",
+                scheme: "http",
                 route: None,
                 protocol_version: Some("1.1"),
             }
         );
     }
 
-    #[test]
-    fn absolute_form_request_records_the_configured_scheme() {
-        let request = Request::builder()
-            .uri("foo://example.com/objects")
-            .body(Body::empty())
-            .expect("valid request");
+    #[rstest]
+    #[case::x_forwarded_proto(&[("x-forwarded-proto", "https")], Some("https"))]
+    #[case::x_forwarded_proto_list(&[("x-forwarded-proto", "HTTPS, http")], Some("https"))]
+    #[case::forwarded(&[("forwarded", "for=192.0.2.1;proto=https")], Some("https"))]
+    #[case::forwarded_quoted(&[("forwarded", "proto=\"http\";by=proxy")], Some("http"))]
+    #[case::forwarded_first_element(
+        &[("forwarded", "proto=https, proto=http")],
+        Some("https")
+    )]
+    #[case::forwarded_wins(
+        &[("forwarded", "proto=http"), ("x-forwarded-proto", "https")],
+        Some("http")
+    )]
+    #[case::unknown_forwarded_proto_wins(
+        &[("forwarded", "proto=gopher"), ("x-forwarded-proto", "https")],
+        None
+    )]
+    #[case::forwarded_without_proto_falls_back(
+        &[("forwarded", "for=192.0.2.60"), ("x-forwarded-proto", "https")],
+        Some("https")
+    )]
+    #[case::unknown_scheme_ignored(&[("x-forwarded-proto", "gopher")], None)]
+    #[case::no_header(&[], None)]
+    fn forwarded_url_scheme_is_bounded(
+        #[case] headers: &[(&str, &str)],
+        #[case] expected: Option<&str>,
+    ) {
+        let headers = headers
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.parse::<HeaderName>().expect("valid header name"),
+                    value.parse().expect("valid header value"),
+                )
+            })
+            .collect();
 
-        let attributes = ServerRequestAttributes::from_request(&request, "https");
-
-        assert_eq!(attributes.scheme, "https");
+        assert_eq!(forwarded_url_scheme(&headers), expected);
     }
 
     #[rstest]

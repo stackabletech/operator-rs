@@ -2,8 +2,9 @@
 //! [OpenTelemetry][1] compatible [HTTP spans][2].
 //!
 //! The same layer records the `http.server.request.duration` metric defined by
-//! the [HTTP metric conventions][3]. Spans and metric take the method, scheme,
-//! route and protocol version from the same [`ServerRequestAttributes`].
+//! the [HTTP metric conventions][3]. Spans and metric read the method, scheme,
+//! route and protocol version of a request through the same [`RequestExt`]
+//! methods.
 //!
 //! The spans include a wide variety of fields / attributes defined by the
 //! semantic conventions specification. A few examples are:
@@ -43,7 +44,6 @@ mod attributes;
 mod extractor;
 mod injector;
 
-pub use attributes::ServerRequestAttributes;
 pub use extractor::*;
 pub use injector::*;
 
@@ -148,9 +148,12 @@ impl TraceLayer {
         self
     }
 
-    /// Sets the `url.scheme` that spans and metric record. Defaults to `http`. A server terminating
-    /// TLS sets `https`. The scheme in the request URI is never used, because the client controls
-    /// it.
+    /// Sets the `url.scheme` that spans and metric record for a request without a `Forwarded` or
+    /// `X-Forwarded-Proto` header naming `http` or `https`.
+    ///
+    /// Defaults to `http`. A server terminating TLS sets `https`. The scheme in the request URI is
+    /// never used, because the client controls it and it is empty for the usual origin-form
+    /// request.
     pub fn with_url_scheme(mut self, url_scheme: &'static str) -> Self {
         self.url_scheme = url_scheme;
         self
@@ -174,6 +177,11 @@ impl TraceLayer {
             .build()
     }
 }
+
+/// The scheme set with [`TraceLayer::with_url_scheme`], which [`TraceService`] adds to each
+/// request's extensions so that [`RequestExt::url_scheme`] can fall back to it.
+#[derive(Clone, Copy, Debug)]
+struct ConfiguredUrlScheme(&'static str);
 
 /// A Tower [`Service`] which injects Span Context into HTTP Response Headers and records the
 /// request duration.
@@ -202,11 +210,12 @@ where
         self.inner.poll_ready(cx)
     }
 
-    fn call(&mut self, req: Request) -> Self::Future {
+    fn call(&mut self, mut req: Request) -> Self::Future {
         let start_time = Instant::now();
-        let request_attributes =
-            attributes::ServerRequestAttributes::from_request(&req, self.url_scheme);
-        let span = Span::from_request(&req, &request_attributes, self.opt_in);
+        req.extensions_mut()
+            .insert(ConfiguredUrlScheme(self.url_scheme));
+        let request_attributes = attributes::ServerRequestAttributes::from_request(&req);
+        let span = Span::from_request(&req, self.opt_in);
 
         let future = {
             let _guard = span.enter();
@@ -359,6 +368,30 @@ pub trait RequestExt {
 
     /// Returns the user agent, if available.
     fn user_agent(&self) -> Option<&str>;
+
+    /// Returns the `http.request.method` value: the method for the methods the HTTP semantic
+    /// conventions list as known, and `_OTHER` for any other.
+    fn http_request_method(&self) -> &'static str;
+
+    /// Returns the `http.route` value, the route template axum matched, never the raw path.
+    ///
+    /// Axum inserts [`MatchedPath`] while routing, so it is only present for a layer added through
+    /// `Router::layer` or `Router::route_layer`, and only for requests a route matched. A layer that
+    /// wraps the whole `Router` as a service, and the router's fallback, see no route.
+    fn http_route(&self) -> Option<&str>;
+
+    /// Returns the `network.protocol.version` value, or [`None`] for a version the conventions name
+    /// no value for.
+    fn network_protocol_version(&self) -> Option<&'static str>;
+
+    /// Returns the `url.scheme` value.
+    ///
+    /// It is the scheme of the original client request from a `Forwarded` or `X-Forwarded-Proto`
+    /// header when that is `http` or `https`, as the conventions ask. Otherwise it is the scheme
+    /// set with [`TraceLayer::with_url_scheme`], or `http` for a request that did not pass the
+    /// layer. Any other header value and the scheme in the request URI are ignored, because the
+    /// client controls them, so the attribute's values stay bounded.
+    fn url_scheme(&self) -> &'static str;
 }
 
 impl RequestExt for Request {
@@ -402,16 +435,35 @@ impl RequestExt for Request {
     }
 
     fn span_name(&self) -> String {
-        attributes::span_name(
-            attributes::http_request_method(self.method()),
-            attributes::http_route(self),
-        )
+        attributes::span_name(self.http_request_method(), self.http_route())
     }
 
     fn user_agent(&self) -> Option<&str> {
         self.headers()
             .get(USER_AGENT)
             .map(|ua| ua.to_str().unwrap_or_default())
+    }
+
+    fn http_request_method(&self) -> &'static str {
+        attributes::http_request_method(self.method())
+    }
+
+    fn http_route(&self) -> Option<&str> {
+        self.matched_path().map(MatchedPath::as_str)
+    }
+
+    fn network_protocol_version(&self) -> Option<&'static str> {
+        attributes::network_protocol_version(self.version())
+    }
+
+    fn url_scheme(&self) -> &'static str {
+        attributes::forwarded_url_scheme(self.headers())
+            .or_else(|| {
+                self.extensions()
+                    .get::<ConfiguredUrlScheme>()
+                    .map(|scheme| scheme.0)
+            })
+            .unwrap_or(TraceLayer::DEFAULT_URL_SCHEME)
     }
 }
 
@@ -451,19 +503,15 @@ pub trait SpanExt {
     /// - `http.response.status_code`
     /// - `network.protocol.version`
     ///
-    /// The method, scheme, route and protocol version come from `attributes`,
-    /// so that the span has the same values as the request duration metric.
+    /// The method, scheme, route and protocol version come from the
+    /// [`RequestExt`] methods the request duration metric uses as well.
     ///
     /// Setting the `opt_in` parameter to `true` enables various fields marked
     /// as opt-in by the specification. This will require more computing power
     /// and will increase the latency.
     ///
     /// [1]: https://opentelemetry.io/docs/specs/semconv/http/http-spans/
-    fn from_request(
-        req: &Request,
-        attributes: &attributes::ServerRequestAttributes,
-        opt_in: bool,
-    ) -> Self;
+    fn from_request(req: &Request, opt_in: bool) -> Self;
 
     /// Adds HTTP request headers to the span as a `http.request.header.<key>`
     /// field.
@@ -498,13 +546,9 @@ pub trait SpanExt {
 }
 
 impl SpanExt for Span {
-    fn from_request(
-        req: &Request,
-        attributes: &attributes::ServerRequestAttributes,
-        opt_in: bool,
-    ) -> Self {
-        let http_method = attributes.method();
-        let span_name = attributes::span_name(http_method, attributes.route());
+    fn from_request(req: &Request, opt_in: bool) -> Self {
+        let http_method = req.http_request_method();
+        let span_name = req.span_name();
         let url = req.uri();
 
         tracing::trace!(
@@ -547,11 +591,11 @@ impl SpanExt for Span {
             { semconv::trace::HTTP_REQUEST_METHOD } = http_method,
             { semconv::trace::HTTP_REQUEST_METHOD_ORIGINAL } = Empty,
             { semconv::trace::HTTP_RESPONSE_STATUS_CODE } = Empty,
-            { semconv::trace::HTTP_ROUTE } = attributes.route(),
+            { semconv::trace::HTTP_ROUTE } = req.http_route(),
             { semconv::trace::URL_PATH } = url.path(),
             { semconv::trace::URL_QUERY } = url.query(),
-            { semconv::trace::URL_SCHEME } = attributes.scheme(),
-            { semconv::trace::NETWORK_PROTOCOL_VERSION } = attributes.protocol_version(),
+            { semconv::trace::URL_SCHEME } = req.url_scheme(),
+            { semconv::trace::NETWORK_PROTOCOL_VERSION } = req.network_protocol_version(),
             { semconv::trace::USER_AGENT_ORIGINAL } = Empty,
             { semconv::trace::SERVER_ADDRESS } = Empty,
             { semconv::trace::SERVER_PORT } = Empty,
@@ -963,6 +1007,36 @@ mod test {
         assert_eq!(
             value(&points[0], semconv::attribute::URL_SCHEME).as_deref(),
             Some("https")
+        );
+    }
+
+    #[rstest]
+    #[case::forwarded_proto(Some("https"), "https")]
+    #[case::unknown_forwarded_proto(Some("gopher"), "http")]
+    #[case::no_header(None, "http")]
+    #[tokio::test]
+    async fn records_the_forwarded_scheme_before_the_configured_one(
+        #[case] forwarded_proto: Option<&str>,
+        #[case] expected_scheme: &str,
+    ) {
+        let (provider, exporter) = meter_provider();
+        let trace_layer = TraceLayer::new().with_meter(provider.meter("test"));
+        let mut request = Request::builder().uri("/objects/42");
+        if let Some(forwarded_proto) = forwarded_proto {
+            request = request.header("x-forwarded-proto", forwarded_proto);
+        }
+        let request = request.body(Body::empty()).expect("valid request");
+
+        router(trace_layer, Attach::RouterLayer)
+            .oneshot(request)
+            .await
+            .expect("router is infallible");
+
+        let points = recorded_attributes(&provider, &exporter);
+        assert_eq!(points.len(), 1, "{points:?}");
+        assert_eq!(
+            value(&points[0], semconv::attribute::URL_SCHEME).as_deref(),
+            Some(expected_scheme)
         );
     }
 

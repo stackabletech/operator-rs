@@ -20,26 +20,23 @@ All notable changes to this project will be documented in this file.
   - Add `TraceLayer::with_meter` to record through a given meter. Without it, the histogram comes
     from the global meter provider when the layer is applied, so build the router after
     `Tracing::init`.
-  - Add `TraceLayer::with_url_scheme` to set the `url.scheme` recorded for every request. It
-    defaults to `http`. The scheme in the request URI is never used, because the client controls
-    it.
+  - Add `TraceLayer::with_url_scheme` to set the `url.scheme` recorded for a request without a
+    `Forwarded` or `X-Forwarded-Proto` header naming `http` or `https`. It defaults to `http`.
   - Record a request whose future is dropped before it produced a response, for example on a
     client timeout, with `error.type` `cancelled` and no status code ([#1333]).
-- Add `instrumentation::axum::ServerRequestAttributes`, the HTTP semantic convention attributes
-  of a request that both spans and the metric use. Its fields are private, and
-  `ServerRequestAttributes::from_request` is the only way to create one ([#1333]).
 
 ### Changed
 
-- BREAKING: Take the method, scheme, route and protocol version of `AxumTraceLayer` spans from
-  `ServerRequestAttributes`, which `SpanExt::from_request` now takes as a parameter.
-  `RequestExt::span_name` writes a method the conventions do not list as known as `HTTP`. This
-  changes span output ([#1333]):
+- BREAKING: `RequestExt` has four more methods, `http_request_method`, `http_route`,
+  `network_protocol_version` and `url_scheme`, from which spans and the request duration metric
+  read the same values. `RequestExt::span_name` writes a method the conventions do not list as
+  known as `HTTP`. This changes span output ([#1333]):
   - A method the HTTP semantic conventions do not list as known is recorded as `_OTHER`, with the
     original in `http.request.method_original`, and the span name starts with `HTTP` instead of
     the method.
-  - `url.scheme` is the scheme set with `TraceLayer::with_url_scheme` instead of the scheme in the
-    request URI, which is empty for the usual origin-form request.
+  - `url.scheme` is the scheme from a `Forwarded` or `X-Forwarded-Proto` header if it is `http` or
+    `https`, otherwise the scheme set with `TraceLayer::with_url_scheme`. The scheme in the request
+    URI, which is empty for the usual origin-form request, is no longer used.
   - `network.protocol.version` is recorded.
 
 [#1332]: https://github.com/stackabletech/operator-rs/pull/1332
