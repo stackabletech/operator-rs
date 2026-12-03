@@ -12,7 +12,9 @@ All notable changes to this project will be documented in this file.
   `podOverrides` that set `privileged: true` or add the `CAP_SYS_ADMIN` capability on a container now produce a Pod
   that Kubernetes rejects, unless they also set `allowPrivilegeEscalation: true`. A container that runs as root
   through `podOverrides` no longer has the runtime's default capabilities such as `CHOWN` or `SETUID`.
-  `capabilities.drop: []` in the `podOverrides` restores them.
+  `capabilities.drop: []` in the `podOverrides` restores them ([#1347]).
+
+[#1347]: https://github.com/stackabletech/operator-rs/pull/1347
 
 ## [0.123.0] - 2026-12-02
 
