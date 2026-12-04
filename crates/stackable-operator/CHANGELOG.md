@@ -16,9 +16,11 @@ All notable changes to this project will be documented in this file.
 - Bump `kube` to `5.2.0`, which fixes RUSTSEC-2026-0600 ([#1340]).
 - `remove_vector_shutdown_file_command` now also installs the `EXIT` trap of
   `manage_vector_shutdown_file_command`, replacing any `EXIT` trap the script set before ([#1265]).
-- With the `EXIT` trap of `manage_vector_shutdown_file_command`, a SIGTERM before `prepare_signal_handlers`
-  exits the script with status `143` at once and kills the commands still running, e.g. a database
-  migration. Before, the script ignored it as PID 1 until the termination grace period expired ([#1265]).
+- A SIGTERM before `prepare_signal_handlers` still lets the running command finish, e.g. a database
+  migration, but `prepare_signal_handlers` then exits the script with status `143` instead of starting
+  the product. This applies to scripts using `manage_vector_shutdown_file_command` or
+  `capture_shell_output`. Before, the script ignored the SIGTERM as PID 1 and started the product
+  ([#1265], [#1345]).
 
 ### Fixed
 
@@ -46,9 +48,7 @@ All notable changes to this project will be documented in this file.
   containers such as init containers. When stdout or stderr go to the console and to a file, the
   generated command now sets an EXIT trap that waits up to five seconds for its `tee` processes.
   Callers must not set their own EXIT trap. `manage_vector_shutdown_file_command` and
-  `remove_vector_shutdown_file_command` share it. With the trap, Bash handles SIGTERM even as PID 1,
-  so a container without a TERM trap stops at once on Pod deletion instead of running until the
-  termination grace period expires ([#1336]).
+  `remove_vector_shutdown_file_command` share it ([#1336]).
 
 ### Deprecated
 
@@ -67,6 +67,7 @@ All notable changes to this project will be documented in this file.
 [#1339]: https://github.com/stackabletech/operator-rs/pull/1339
 [#1340]: https://github.com/stackabletech/operator-rs/pull/1340
 [#1341]: https://github.com/stackabletech/operator-rs/pull/1341
+[#1345]: https://github.com/stackabletech/operator-rs/pull/1345
 
 ## [0.122.0] - 2026-11-03
 

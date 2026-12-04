@@ -21,6 +21,10 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_containers).expe
         kill $!
     }
     declare -gA stackable_tee_pids
+    stackable_record_sigterm() {
+        stackable_sigterm_received=1
+    }
+    [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
     mkdir --parents /stackable/log/git-sync-0 &&
         exec > >(tee /stackable/log/git-sync-0/container.stdout.log) &&
         stackable_tee_pids[/stackable/log/git-sync-0/container.stdout.log]=$! &&
@@ -34,6 +38,9 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_containers).expe
     {
         unset term_child_pid
         trap 'handle_term_signal' TERM
+        if [[ -v stackable_sigterm_received ]]; then
+            exit 143
+        fi
     }
 
     handle_term_signal()

@@ -8,13 +8,13 @@
 /// called exits the script with status `143`. A product already started in that window is killed
 /// with the container instead of shut down gracefully.
 ///
-/// A SIGTERM before `prepare_signal_handlers` depends on whether the script has set an `EXIT`
-/// trap, for example with
-/// [`manage_vector_shutdown_file_command`](crate::product_logging::framework::manage_vector_shutdown_file_command).
-/// Without one, the script runs as PID 1 of the container and ignores the signal, so the commands
-/// before `prepare_signal_handlers` keep running until the termination grace period expires. With
-/// one, bash handles the signal: the script runs the `EXIT` trap and exits with status `143` at
-/// once, and the commands still running are killed with the container.
+/// A SIGTERM before `prepare_signal_handlers` does not interrupt the commands before it. Without
+/// a TERM trap, the script runs as PID 1 of the container and ignores the signal until the
+/// termination grace period expires.
+/// [`manage_vector_shutdown_file_command`](crate::product_logging::framework::manage_vector_shutdown_file_command)
+/// and [`capture_shell_output`](crate::product_logging::framework::capture_shell_output) install a
+/// TERM trap that records the signal, and `prepare_signal_handlers` then exits with status `143`
+/// instead of starting the product.
 ///
 /// An example use could be
 /// ```text
@@ -53,6 +53,9 @@ prepare_signal_handlers()
 {
     unset term_child_pid
     trap 'handle_term_signal' TERM
+    if [[ -v stackable_sigterm_received ]]; then
+        exit 143
+    fi
 }
 
 handle_term_signal()
@@ -161,6 +164,19 @@ mod tests {
 
         assert_eq!(137, exit_code);
         assert!(stdout.contains("tail-ran\n"));
+    }
+
+    #[test]
+    fn recorded_sigterm_keeps_the_product_from_starting() {
+        let (exit_code, stdout) = run_container_script(&formatdoc! {"
+            {COMMON_BASH_TRAP_FUNCTIONS}
+            stackable_sigterm_received=1
+            prepare_signal_handlers
+            echo product-started"
+        });
+
+        assert_eq!(143, exit_code);
+        assert!(!stdout.contains("product-started"));
     }
 
     #[test]

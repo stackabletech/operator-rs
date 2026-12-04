@@ -139,6 +139,19 @@ const RUN_EXIT_HOOKS_FUNCTION: &str = r#"stackable_run_exit_hooks() {
     fi
 }"#;
 
+/// Records a SIGTERM which arrives before the script installs its own TERM trap.
+///
+/// Once a script has an EXIT trap, Bash handles SIGTERM even as PID 1 of the container. Without a
+/// TERM trap, it then exits at once and the running command is killed with the container, for
+/// example a NameNode format in an init container. Bash runs a trapped signal's handler only after
+/// the running foreground command ends, so the command completes, and `prepare_signal_handlers` of
+/// [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS) exits with status
+/// `143` instead of starting the product. A TERM trap the script installed before is kept.
+const RECORD_SIGTERM: &str = r"stackable_record_sigterm() {
+    stackable_sigterm_received=1
+}
+[[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM";
+
 /// Waits for the `tee` processes in `stackable_tee_pids`, at most for five seconds.
 ///
 /// Redirecting to /dev/null closes the shell's ends of the pipes, so tee reads EOF once no child
@@ -171,13 +184,14 @@ stackable_wait_for_tee() {
 /// - The caller must not set its own EXIT trap, because it would replace this one. The trap is
 ///   shared with [`manage_vector_shutdown_file_command`] and [`remove_vector_shutdown_file_command`],
 ///   so these can be combined with this command in any order.
-/// - With the EXIT trap, Bash handles SIGTERM even as PID 1 of the container. A SIGTERM that no
-///   TERM trap handles, for example one before `prepare_signal_handlers` of
-///   [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS), exits the script
-///   with status `143` at once instead of being ignored until the termination grace period
-///   expires. Commands still running at that point are killed with the container.
-/// - The shell variables `stackable_tee_pids` and `stackable_wait_for_tee_shell` and the
-///   functions `stackable_wait_for_tee` and `stackable_run_exit_hooks` are reserved.
+/// - A SIGTERM before the script's own TERM trap does not interrupt the running command. If the
+///   script has no TERM trap yet, the command installs one that only records the signal, so an
+///   init container finishes its work. `prepare_signal_handlers` of
+///   [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS) then exits with
+///   status `143` instead of starting the product.
+/// - The shell variables `stackable_tee_pids`, `stackable_wait_for_tee_shell` and
+///   `stackable_sigterm_received` and the functions `stackable_wait_for_tee`,
+///   `stackable_run_exit_hooks` and `stackable_record_sigterm` are reserved.
 /// - A caller that ends with `exec` replaces Bash, so the trap does not run. That is fine for a
 ///   long-running process, but a short-lived one can lose the end of its output.
 ///
@@ -307,7 +321,7 @@ pub fn capture_shell_output(
         // `-g`, because a caller can run this command inside a function, and the EXIT trap needs
         // the array after that function has returned.
         format!(
-            "{{\n{RUN_EXIT_HOOKS_FUNCTION}\n{WAIT_FOR_TEE_FUNCTION}\ndeclare -gA stackable_tee_pids\n{commands}\n}}"
+            "{{\n{RUN_EXIT_HOOKS_FUNCTION}\n{WAIT_FOR_TEE_FUNCTION}\ndeclare -gA stackable_tee_pids\n{RECORD_SIGTERM}\n{commands}\n}}"
         )
     } else {
         commands
@@ -1601,18 +1615,19 @@ touch {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE}"
 /// not changed by the trap. A trailing [`create_vector_shutdown_file_command`] is therefore not
 /// needed.
 ///
-/// With an `EXIT` trap, bash handles SIGTERM even as PID 1 of the container. A SIGTERM before
-/// `prepare_signal_handlers` of [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS)
-/// therefore exits the script with status `143` at once instead of being ignored until the
-/// termination grace period expires. Commands still running at that point, such as a database
-/// migration, are killed with the container.
+/// A SIGTERM before `prepare_signal_handlers` of
+/// [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS) does not interrupt the
+/// running command, such as a database migration. If the script has no TERM trap yet, the command
+/// installs one that only records the signal, and `prepare_signal_handlers` then exits with status
+/// `143` instead of starting the product.
 ///
 /// The command must be executed in the top-level shell of the script which owns the lifetime of
 /// the Vector container. In a subshell, the trap would fire when the subshell exits and shut down
 /// Vector too early. The script must not install another `EXIT` trap, because it would replace
 /// this one. The trap is shared with [`capture_shell_output`], so both can be combined in one
-/// script in any order. The shell variable `stackable_vector_shutdown_shell` and the functions
-/// `stackable_create_vector_shutdown_file` and `stackable_run_exit_hooks` are reserved.
+/// script in any order. The shell variables `stackable_vector_shutdown_shell` and
+/// `stackable_sigterm_received` and the functions `stackable_create_vector_shutdown_file`,
+/// `stackable_run_exit_hooks` and `stackable_record_sigterm` are reserved.
 pub fn manage_vector_shutdown_file_command(stackable_log_dir: &str) -> String {
     format!(
         "{{
@@ -1620,6 +1635,7 @@ pub fn manage_vector_shutdown_file_command(stackable_log_dir: &str) -> String {
 stackable_create_vector_shutdown_file() {{
     {create_shutdown_file_command}
 }}
+{RECORD_SIGTERM}
 rm -f {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE} &&
     stackable_vector_shutdown_shell=$BASHPID &&
     trap stackable_run_exit_hooks EXIT
@@ -1807,6 +1823,10 @@ mod tests {
                 kill $!
             }
             declare -gA stackable_tee_pids
+            stackable_record_sigterm() {
+                stackable_sigterm_received=1
+            }
+            [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
             mkdir --parents /log/test &&
                 exec > >(tee /log/test/container.stdout.log) &&
                 stackable_tee_pids[/log/test/container.stdout.log]=$! &&
@@ -1837,6 +1857,10 @@ mod tests {
                 kill $!
             }
             declare -gA stackable_tee_pids
+            stackable_record_sigterm() {
+                stackable_sigterm_received=1
+            }
+            [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
             mkdir --parents /log/test &&
                 exec 2> >(tee /log/test/container.stderr.log >&2) &&
                 stackable_tee_pids[/log/test/container.stderr.log]=$! &&
@@ -2132,6 +2156,85 @@ mod tests {
         assert_eq!("after\n", String::from_utf8_lossy(&output.stdout));
         assert!(!stderr.contains("command not found"), "stderr: {stderr}");
         assert!(!created_path.exists());
+    }
+
+    /// Sends SIGTERM to the script while a foreground command runs.
+    const SIGTERM_DURING_A_COMMAND: &str = "(sleep 0.3; kill -TERM $$) &\nsleep 1";
+
+    #[test]
+    fn sigterm_lets_the_running_command_finish_with_output_capturing() {
+        let run = run_captured(&[], |capture| {
+            format!("{capture}\n{SIGTERM_DURING_A_COMMAND}\necho done")
+        });
+
+        assert_eq!(Some(0), run.status.code());
+        assert_eq!("done\n", run.stdout_log);
+    }
+
+    #[test]
+    fn sigterm_lets_the_running_command_finish_with_the_vector_shutdown_trap() {
+        let run = run_with_both_hooks(|_, manage, _| {
+            format!("{manage}\n{SIGTERM_DURING_A_COMMAND}\necho done")
+        });
+
+        assert_eq!(Some(0), run.status.code());
+        assert!(run.shutdown_file_path().exists());
+    }
+
+    #[test]
+    fn sigterm_before_prepare_signal_handlers_keeps_the_product_from_starting() {
+        let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
+        let log_dir_path = log_dir
+            .path()
+            .to_str()
+            .expect("the temporary directory path is valid UTF-8");
+
+        let (exit_code, stdout) = run_container_script(&formatdoc! {"
+            {COMMON_BASH_TRAP_FUNCTIONS}
+            {manage}
+            {SIGTERM_DURING_A_COMMAND}
+            echo after-the-command
+            prepare_signal_handlers
+            echo product-started",
+            manage = manage_vector_shutdown_file_command(log_dir_path),
+        });
+
+        assert_eq!(143, exit_code);
+        assert!(stdout.contains("after-the-command\n"));
+        assert!(!stdout.contains("product-started"));
+        assert!(
+            log_dir
+                .path()
+                .join(VECTOR_LOG_DIR)
+                .join(SHUTDOWN_FILE)
+                .exists()
+        );
+    }
+
+    #[test]
+    fn term_trap_set_before_the_commands_is_kept() {
+        let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
+        let log_dir_path = log_dir
+            .path()
+            .to_str()
+            .expect("the temporary directory path is valid UTF-8");
+
+        let (exit_code, stdout) = run_container_script(&formatdoc! {"
+            trap 'echo own-trap' TERM
+            {manage}
+            {capture}
+            trap -p TERM",
+            manage = manage_vector_shutdown_file_command(log_dir_path),
+            capture = capture_shell_output(
+                log_dir_path,
+                "test",
+                &shell_log_config(LogLevel::INFO, LogLevel::INFO),
+            ),
+        });
+
+        assert_eq!(0, exit_code);
+        assert!(stdout.contains("trap -- 'echo own-trap' SIGTERM"));
+        assert!(!stdout.contains("stackable_record_sigterm"));
     }
 
     #[test]

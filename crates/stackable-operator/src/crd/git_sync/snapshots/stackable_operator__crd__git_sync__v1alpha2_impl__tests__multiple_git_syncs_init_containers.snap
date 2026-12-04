@@ -21,6 +21,10 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
         kill $!
     }
     declare -gA stackable_tee_pids
+    stackable_record_sigterm() {
+        stackable_sigterm_received=1
+    }
+    [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
     mkdir --parents /stackable/log/git-sync-0-init &&
         exec > >(tee /stackable/log/git-sync-0-init/container.stdout.log) &&
         stackable_tee_pids[/stackable/log/git-sync-0-init/container.stdout.log]=$! &&
@@ -77,6 +81,10 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
         kill $!
     }
     declare -gA stackable_tee_pids
+    stackable_record_sigterm() {
+        stackable_sigterm_received=1
+    }
+    [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
     mkdir --parents /stackable/log/git-sync-1-init &&
         exec > >(tee /stackable/log/git-sync-1-init/container.stdout.log) &&
         stackable_tee_pids[/stackable/log/git-sync-1-init/container.stdout.log]=$! &&
@@ -138,6 +146,10 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
         kill $!
     }
     declare -gA stackable_tee_pids
+    stackable_record_sigterm() {
+        stackable_sigterm_received=1
+    }
+    [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
     mkdir --parents /stackable/log/git-sync-2-init &&
         exec > >(tee /stackable/log/git-sync-2-init/container.stdout.log) &&
         stackable_tee_pids[/stackable/log/git-sync-2-init/container.stdout.log]=$! &&
