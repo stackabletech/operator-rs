@@ -72,7 +72,7 @@ fn test_dummy_jdbc_database_usage() {
     let jdbc_connection_details = dummy_jdbc_connection
         .jdbc_connection_details("persistence")
         .unwrap();
-    let mut container_builder = ContainerBuilder::new("my-container").unwrap();
+    let mut container_builder = ContainerBuilder::with_stackable_defaults("my-container").unwrap();
     jdbc_connection_details.add_to_container(&mut container_builder);
     let container = container_builder.build();
 
@@ -107,7 +107,7 @@ fn test_dummy_celery_database_usage() {
             "worker_queue",
             &TemplatingMechanism::BashEnvSubstitution,
         );
-    let mut container_builder = ContainerBuilder::new("my-container").unwrap();
+    let mut container_builder = ContainerBuilder::with_stackable_defaults("my-container").unwrap();
     celery_connection_details.add_to_container(&mut container_builder);
     let container = container_builder.build();
 

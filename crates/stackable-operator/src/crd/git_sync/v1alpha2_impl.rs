@@ -336,7 +336,7 @@ impl GitSyncResources {
         container_log_config: &ContainerLogConfig,
         ca_cert_path: Option<&str>,
     ) -> Result<k8s_openapi::api::core::v1::Container, Error> {
-        let container = ContainerBuilder::new(container_name)
+        let container = ContainerBuilder::with_stackable_defaults(container_name)
             .context(InvalidContainerNameSnafu)?
             .image_from_product_image(resolved_product_image)
             .command(vec![
