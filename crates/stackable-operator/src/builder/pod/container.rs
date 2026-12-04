@@ -66,16 +66,15 @@ pub struct ContainerBuilder {
 }
 
 impl ContainerBuilder {
-    /// Construct a new [`ContainerBuilder`] that is pre-filled with Stackable's defaults.
+    /// Starts the container with [`SecurityContextBuilder::with_stackable_defaults`] as its security
+    /// context. [`Self::security_context`] replaces the whole context, so a caller that needs another
+    /// field starts from [`SecurityContextBuilder::with_stackable_defaults`] and adds it.
     ///
-    /// Currently the defaults are:
-    ///
-    /// * `securityContext` is set to the contents of [`SecurityContextBuilder::with_stackable_defaults`]
+    /// Returns an error if `name` is not a lowercase RFC 1123 label.
     pub fn with_stackable_defaults(name: impl Into<String>) -> Result<Self> {
         let name = name.into();
         Self::validate_container_name(&name)?;
 
-        // We are using the builder functions to ensure that builder functions exist to override these settings.
         let mut builder = Self {
             name,
             args: None,
@@ -93,8 +92,7 @@ impl ContainerBuilder {
             security_context: None,
         };
 
-        // Reason: We want to ship the securityContext by default and don't rely on operators to
-        // explicitly set it.
+        // Set through the builder function, so that the same function can override it.
         builder.security_context(SecurityContextBuilder::with_stackable_defaults().build());
 
         Ok(builder)
