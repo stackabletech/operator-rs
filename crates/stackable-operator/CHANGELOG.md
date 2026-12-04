@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- BREAKING: `ContainerBuilder::new` was removed in favor of `ContainerBuilder::with_stackable_defaults` ([#XXXX]).
+  `ContainerBuilder::default` was removed as well.
+  This function already sets up some defaults we want to use across the platform, currently this is
+  the `securityContext` from `SecurityContextBuilder::with_stackable_defaults`, which might cause
+  product Pods to crash and require changes.
+  This also applies to containers built by `v2::builder::pod::container::new_container_builder`,
+  `product_logging::framework::vector_container` (v1 and v2) and git-sync, whose signatures did not change.
+
+[#XXXX]: https://github.com/stackabletech/operator-rs/pull/XXXX
+
 ## [0.123.0] - 2026-12-02
 
 ### Added
