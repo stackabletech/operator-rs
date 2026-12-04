@@ -22,15 +22,16 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_containers).expe
     prepare_signal_handlers()
     {
         unset term_child_pid
+        unset term_kill_needed
         trap 'handle_term_signal' TERM
     }
 
     handle_term_signal()
     {
-        if [ -n "${term_child_pid:-}" ]; then
+        if [ "${term_child_pid}" ]; then
             kill -TERM "${term_child_pid}" 2>/dev/null
         else
-            exit 143
+            term_kill_needed="yes"
         fi
     }
 
@@ -38,22 +39,13 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_containers).expe
     {
         set +e
         term_child_pid=$1
-        wait ${term_child_pid} 2>/dev/null
-        term_child_status=$?
-        while [ "${term_child_status}" -gt 128 ] && kill -0 "${term_child_pid}" 2>/dev/null; do
-            wait ${term_child_pid} 2>/dev/null
-            term_child_status=$?
-        done
-        trap - TERM
-        if [ "${term_child_status}" -gt 128 ]; then
-            wait ${term_child_pid} 2>/dev/null
-            term_child_final_status=$?
-            if [ "${term_child_final_status}" -ne 127 ]; then
-                term_child_status=${term_child_final_status}
-            fi
+        if [[ -v term_kill_needed ]]; then
+            kill -TERM "${term_child_pid}" 2>/dev/null
         fi
+        wait ${term_child_pid} 2>/dev/null
+        trap - TERM
+        wait ${term_child_pid} 2>/dev/null
         set -e
-        return ${term_child_status}
     }
 
     prepare_signal_handlers

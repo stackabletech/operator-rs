@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Removed
+
+- BREAKING: Revert [#1265]. `wait_for_termination` in `COMMON_BASH_TRAP_FUNCTIONS` always returns `0` again,
+  a SIGTERM before the child process ID is known is forwarded to the child once it is started, and
+  `product_logging::framework::manage_vector_shutdown_file_command` is removed. `remove_vector_shutdown_file_command`
+  is no longer deprecated and no longer installs an `EXIT` trap, so scripts must end with
+  `create_vector_shutdown_file_command` again ([#1350]).
+
+[#1350]: https://github.com/stackabletech/operator-rs/pull/1350
+
 ## [0.123.0] - 2026-12-02
 
 ### Added
