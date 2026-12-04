@@ -6,13 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- BREAKING: `ContainerBuilder::new` starts every container with `SecurityContextBuilder::with_stackable_defaults`,
-  so containers set `allowPrivilegeEscalation: false` and drop all capabilities. A container that needs to be
-  privileged or needs a capability has to replace the security context with `ContainerBuilder::security_context`.
-  `podOverrides` that set `privileged: true` or add the `CAP_SYS_ADMIN` capability on a container now produce a Pod
-  that Kubernetes rejects, unless they also set `allowPrivilegeEscalation: true`. A container that runs as root
-  through `podOverrides` no longer has the runtime's default capabilities such as `CHOWN` or `SETUID`.
-  `capabilities.drop: []` in the `podOverrides` restores them ([#1347]).
+- BREAKING: `ContainerBuilder::new` was removed in favor of `ContainerBuilder::with_stackable_defaults` ([#1347]).
+  `ContainerBuilder::default` was removed as well.
+  This function already sets up some defaults we want to use across the platform, currently this is
+  the `securityContext` from `SecurityContextBuilder::with_stackable_defaults`, which might cause
+  product Pods to crash and require changes.
+  This also applies to containers built by `v2::builder::pod::container::new_container_builder`,
+  `product_logging::framework::vector_container` (v1 and v2) and git-sync, whose signatures did not change.
 
 [#1347]: https://github.com/stackabletech/operator-rs/pull/1347
 

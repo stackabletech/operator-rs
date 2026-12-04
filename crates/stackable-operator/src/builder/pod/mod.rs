@@ -348,7 +348,7 @@ impl PodBuilder {
     /// let pod = PodBuilder::new()
     ///     .metadata_default()
     ///     .add_container(
-    ///         ContainerBuilder::new("container")
+    ///         ContainerBuilder::with_stackable_defaults("container")
     ///             .unwrap()
     ///             .add_volume_mount("listener", "/path/to/volume")
     ///             .unwrap()
@@ -443,7 +443,7 @@ impl PodBuilder {
     /// let pod = PodBuilder::new()
     ///     .metadata_default()
     ///     .add_container(
-    ///         ContainerBuilder::new("container")
+    ///         ContainerBuilder::with_stackable_defaults("container")
     ///             .unwrap()
     ///             .add_volume_mount("listener", "/path/to/volume")
     ///             .unwrap()
@@ -671,7 +671,7 @@ mod tests {
             .with_memory_limit("128Mi")
             .build();
 
-        ContainerBuilder::new("container")
+        ContainerBuilder::with_stackable_defaults("container")
             .expect("ContainerBuilder not created")
             .image("private-company/product:2.4.14")
             .resources(resources)
@@ -728,7 +728,7 @@ mod tests {
 
     #[rstest]
     fn builder(pod_affinity: PodAffinity, dummy_container: Container) {
-        let init_container = ContainerBuilder::new("init-containername")
+        let init_container = ContainerBuilder::with_stackable_defaults("init-containername")
             .expect("ContainerBuilder not created")
             .image("stackable/zookeeper:2.4.14")
             .build();
