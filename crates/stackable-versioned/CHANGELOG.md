@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-02
+
 ### Added
 
 - Add support for the `removed` field action, which removes a field in a particular version.

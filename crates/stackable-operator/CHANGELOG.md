@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.123.0] - 2026-12-02
+
 ### Added
 
 - Add `utils::crds::raw_any_nullable_value_schema`, which accepts any JSON value (not only objects) ([#1326]).
@@ -42,6 +44,12 @@ All notable changes to this project will be documented in this file.
 - `wait_for_termination` in `COMMON_BASH_TRAP_FUNCTIONS` keeps forwarding SIGTERM to the process until it
   terminated. Before, a second SIGTERM during its shutdown terminated the script, so the commands after the
   call did not run ([#1265]).
+- `product_logging::framework::capture_shell_output` no longer loses the output of short-lived
+  containers such as init containers. When stdout or stderr go to the console and to a file, the
+  generated command now sets an EXIT trap that waits up to five seconds for its `tee` processes.
+  Callers must not set their own EXIT trap. With the trap, Bash handles SIGTERM even as PID 1, so a
+  container without a TERM trap stops at once on Pod deletion instead of running until the
+  termination grace period expires ([#1336]).
 
 ### Deprecated
 
@@ -55,6 +63,7 @@ All notable changes to this project will be documented in this file.
 
 [#1265]: https://github.com/stackabletech/operator-rs/pull/1265
 [#1326]: https://github.com/stackabletech/operator-rs/pull/1326
+[#1336]: https://github.com/stackabletech/operator-rs/pull/1336
 [#1338]: https://github.com/stackabletech/operator-rs/pull/1338
 [#1339]: https://github.com/stackabletech/operator-rs/pull/1339
 [#1340]: https://github.com/stackabletech/operator-rs/pull/1340
