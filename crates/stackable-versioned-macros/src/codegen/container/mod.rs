@@ -33,8 +33,9 @@ pub struct CommonContainerData {
 }
 
 impl CommonContainerData {
-    /// Returns whether the `From` impls between `ver_ctx.version` and the next version should be
-    /// skipped, based on the module-, version- and container-level `skip(from)` flags.
+    /// Returns whether the `From` impls between the current and next version (defined by
+    /// `ver_ctx`) should be skipped, based on the module-, version- and container-level
+    /// `skip(from)` flags.
     pub fn skip_from(
         &self,
         ver_ctx: VersionContext<'_>,
