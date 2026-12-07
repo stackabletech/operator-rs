@@ -2173,12 +2173,26 @@ mod tests {
 
     #[test]
     fn sigterm_lets_the_running_command_finish_with_the_vector_shutdown_trap() {
-        let run = run_with_both_hooks(|_, manage, _| {
-            format!("{manage}\n{SIGTERM_DURING_A_COMMAND}\necho done")
-        });
+        let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
+        let log_dir_path = log_dir
+            .path()
+            .to_str()
+            .expect("the temporary directory path is valid UTF-8");
 
-        assert_eq!(Some(0), run.status.code());
-        assert!(run.shutdown_file_path().exists());
+        let (exit_code, stdout) = run_container_script(&format!(
+            "{manage}\n{SIGTERM_DURING_A_COMMAND}\necho done",
+            manage = manage_vector_shutdown_file_command(log_dir_path),
+        ));
+
+        assert_eq!(0, exit_code);
+        assert!(stdout.ends_with("done\n"));
+        assert!(
+            log_dir
+                .path()
+                .join(VECTOR_LOG_DIR)
+                .join(SHUTDOWN_FILE)
+                .exists()
+        );
     }
 
     #[test]
