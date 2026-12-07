@@ -122,14 +122,15 @@ pub fn calculate_log_volume_size_limit(max_log_files_size: &[MemoryQuantity]) ->
 
 /// Runs the EXIT hooks of [`capture_shell_output`] and [`manage_vector_shutdown_file_command`].
 ///
-/// Both commands set the same EXIT trap to this function, so they can be combined in one script
-/// in any order. The `tee` processes are waited for first, so the log files are complete before
-/// Vector is told to shut down.
+/// A Bash script has only one EXIT trap, and setting a second one silently replaces the first. So
+/// both commands set this same function as the trap, and either can be used alone, or both
+/// together in any order. It first waits for the `tee` processes, so the log files are complete,
+/// and only then creates the Vector shutdown file, which makes Vector stop.
 ///
-/// Each hook only runs in the shell that registered it. A subshell inherits the variables and
-/// functions. If one of the two commands runs in a subshell, the trap it installs there would
-/// otherwise also run the other command's hook when the subshell exits, for example shut down
-/// Vector too early.
+/// A hook only runs in the shell that registered it (`$BASHPID`). A subshell `( … )` inherits the
+/// variables and functions of its parent. Without this check, a command run in a subshell would
+/// set the trap there and run the parent's hooks when the subshell ends, for example stop Vector
+/// while the main script is still running.
 const RUN_EXIT_HOOKS_FUNCTION: &str = r#"stackable_run_exit_hooks() {
     if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
         stackable_wait_for_tee
@@ -139,14 +140,13 @@ const RUN_EXIT_HOOKS_FUNCTION: &str = r#"stackable_run_exit_hooks() {
     fi
 }"#;
 
-/// Records a SIGTERM which arrives before the script installs its own TERM trap.
+/// Lets a command that is running when the Pod is deleted finish, instead of being killed.
 ///
-/// Once a script has an EXIT trap, Bash handles SIGTERM even as PID 1 of the container. Without a
-/// TERM trap, it then exits at once and the running command is killed with the container, for
-/// example a NameNode format in an init container. Bash runs a trapped signal's handler only after
-/// the running foreground command ends, so the command completes, and `prepare_signal_handlers` of
-/// [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS) exits with status
-/// `143` instead of starting the product. A TERM trap the script installed before is kept.
+/// The EXIT trap makes Bash end the script at once on SIGTERM, killing the running command. A TERM
+/// trap the script sets itself runs only after the running command has finished, so this one only
+/// notes the signal. [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS)
+/// explains the mechanism and what `prepare_signal_handlers` does with the note. A TERM trap the
+/// script set before is kept.
 const RECORD_SIGTERM: &str = r"stackable_record_sigterm() {
     stackable_sigterm_received=1
 }
@@ -154,11 +154,11 @@ const RECORD_SIGTERM: &str = r"stackable_record_sigterm() {
 
 /// Waits for the `tee` processes in `stackable_tee_pids`, at most for five seconds.
 ///
-/// Redirecting to /dev/null closes the shell's ends of the pipes, so tee reads EOF once no child
-/// process has them open any more. A background process that outlives the script keeps them open
-/// forever, so the watchdog kills tee after a bounded time instead of letting the container hang.
-/// `set +e` keeps a failing `wait` or `kill` from replacing the exit code of the script under
-/// `set -e`.
+/// A `tee` only finishes once nobody writes into its pipe any more. Redirecting the script's
+/// stdout and stderr to /dev/null closes the script's end of the pipes. A background process that
+/// outlives the script keeps its end open forever, so a watchdog kills `tee` after five seconds
+/// instead of letting the container hang. `set +e` keeps a failing `wait` or `kill` from changing
+/// the script's exit code under `set -e`.
 const WAIT_FOR_TEE_FUNCTION: &str = "\
 stackable_wait_for_tee() {
     exec > /dev/null 2>&1
@@ -175,20 +175,21 @@ stackable_wait_for_tee() {
 /// with them using `" && "` or a newline.
 ///
 /// When stdout or stderr go to the console and to a file at the same time, they are piped through
-/// `tee` processes running in the background. When Bash is PID 1 of the container and exits, the
-/// kernel kills these processes, possibly before they wrote the last output. To prevent this, the
-/// command sets an EXIT trap which waits for the `tee` processes, at most for five seconds, so a
-/// background process which still has stdout or stderr open delays the exit by that long. This
-/// has the following consequences for the caller:
+/// `tee` processes running in the background. Bash is PID 1 of the container, and when PID 1
+/// exits, the kernel kills every other process in the container, often before a `tee` has written
+/// the last output to its file. So the command sets an EXIT trap which waits for the `tee`
+/// processes, at most for five seconds. A background process that still writes to stdout or
+/// stderr delays the exit by that long. This has the following consequences for the caller:
 ///
 /// - The caller must not set its own EXIT trap, because it would replace this one. The trap is
 ///   shared with [`manage_vector_shutdown_file_command`] and [`remove_vector_shutdown_file_command`],
 ///   so these can be combined with this command in any order.
-/// - A SIGTERM before the script's own TERM trap does not interrupt the running command. If the
-///   script has no TERM trap yet, the command installs one that only records the signal, so an
-///   init container finishes its work. `prepare_signal_handlers` of
-///   [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS) then exits with
-///   status `143` instead of starting the product.
+/// - Deleting the Pod does not kill a command that is still running: it finishes, and an init
+///   container then exits normally. In a main container, `prepare_signal_handlers` exits with
+///   status `143` instead of starting the product. The command installs a TERM trap for this
+///   unless the script has one.
+///   [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS) explains why it is
+///   needed.
 /// - The shell variables `stackable_tee_pids`, `stackable_wait_for_tee_shell` and
 ///   `stackable_sigterm_received` and the functions `stackable_wait_for_tee`,
 ///   `stackable_run_exit_hooks` and `stackable_record_sigterm` are reserved.
@@ -316,10 +317,9 @@ pub fn capture_shell_output(
     let commands = commands.join(" &&\n    ");
 
     if uses_tee {
-        // The output has several commands on separate lines. The group makes a `&&` before or
-        // after it apply to all of them.
-        // `-g`, because a caller can run this command inside a function, and the EXIT trap needs
-        // the array after that function has returned.
+        // The braces make the whole output one command, so a `&&` before or after it covers all
+        // of its lines. `declare -g` keeps the array global when a caller runs this command
+        // inside a function, because the EXIT trap still needs it after that function returned.
         format!(
             "{{\n{RUN_EXIT_HOOKS_FUNCTION}\n{WAIT_FOR_TEE_FUNCTION}\ndeclare -gA stackable_tee_pids\n{RECORD_SIGTERM}\n{commands}\n}}"
         )
@@ -1615,11 +1615,12 @@ touch {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE}"
 /// not changed by the trap. A trailing [`create_vector_shutdown_file_command`] is therefore not
 /// needed.
 ///
-/// A SIGTERM before `prepare_signal_handlers` of
-/// [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS) does not interrupt the
-/// running command, such as a database migration. If the script has no TERM trap yet, the command
-/// installs one that only records the signal, and `prepare_signal_handlers` then exits with status
-/// `143` instead of starting the product.
+/// Deleting the Pod does not kill a command that is still running before
+/// `prepare_signal_handlers`, such as a database migration. The command finishes, and
+/// `prepare_signal_handlers` then exits with status `143` instead of starting the product. The
+/// command installs a TERM trap for this unless the script has one.
+/// [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS) explains why it is
+/// needed.
 ///
 /// The command must be executed in the top-level shell of the script which owns the lifetime of
 /// the Vector container. In a subshell, the trap would fire when the subshell exits and shut down
@@ -2054,6 +2055,8 @@ mod tests {
         }
     }
 
+    /// Both commands share one EXIT trap. Whichever comes second must not replace the first one's
+    /// hook: the log stays complete and the Vector shutdown file is still created.
     #[rstest]
     #[case::capture_first(true)]
     #[case::vector_first(false)]
@@ -2072,6 +2075,9 @@ mod tests {
         assert!(run.shutdown_file_path().exists());
     }
 
+    /// The shutdown file makes Vector stop, so it must only appear once the log files are
+    /// complete. A background process delays the last log line by a second, and the shutdown file
+    /// must still be written after it.
     #[test]
     fn vector_shutdown_file_is_created_after_the_output_is_captured() {
         // The background process keeps the pipes to tee open for a second after the script ends.
@@ -2089,6 +2095,8 @@ mod tests {
         assert!(modified(run.shutdown_file_path()) >= modified(run.stdout_log_path()));
     }
 
+    /// A subshell inherits the parent's hooks. When the subshell that ran the output capturing
+    /// ends, it must not create the Vector shutdown file, because the main script still runs.
     #[test]
     fn output_capturing_in_a_subshell_does_not_shut_down_vector() {
         let run = run_with_both_hooks(|capture, manage, log_dir| {
@@ -2108,6 +2116,9 @@ mod tests {
         assert!(run.shutdown_file_path().exists());
     }
 
+    /// A caller can run the output capturing inside a Bash function. Its state has to survive
+    /// the function, or the EXIT trap waits for the full five-second timeout instead of the `tee`
+    /// processes.
     #[test]
     fn both_exit_hooks_run_with_output_capturing_inside_a_function() {
         let run = run_with_both_hooks(|capture, manage, _| {
@@ -2120,6 +2131,9 @@ mod tests {
         assert!(run.shutdown_file_path().exists());
     }
 
+    /// A caller can join the command to others with `&&`. When the command before it fails, all
+    /// of its lines must be skipped, not only the first one, or the trap calls a function that was
+    /// never defined.
     #[rstest]
     #[case::output_capturing(true)]
     #[case::vector_shutdown(false)]
@@ -2158,9 +2172,15 @@ mod tests {
         assert!(!created_path.exists());
     }
 
-    /// Sends SIGTERM to the script while a foreground command runs.
+    /// Sends SIGTERM to the script itself (`$$`) after 0.3 s, while `sleep 1` runs in the
+    /// foreground. In these tests Bash is not PID 1, so an unhandled SIGTERM ends it, just as the
+    /// EXIT trap's own handling ends it in a container. A script that survives the signal shows
+    /// that the note-only TERM trap handled it.
     const SIGTERM_DURING_A_COMMAND: &str = "(sleep 0.3; kill -TERM $$) &\nsleep 1";
 
+    /// Deleting the Pod must not kill the running command: it finishes and the script exits 0.
+    /// Without the TERM trap that only notes the signal, the EXIT trap makes Bash exit with 143
+    /// in the middle of the command.
     #[test]
     fn sigterm_lets_the_running_command_finish_with_output_capturing() {
         let run = run_captured(&[], |capture| {
@@ -2171,6 +2191,8 @@ mod tests {
         assert_eq!("done\n", run.stdout_log);
     }
 
+    /// The same for the Vector shutdown trap, which a script sets before its setup steps, such as
+    /// a database migration.
     #[test]
     fn sigterm_lets_the_running_command_finish_with_the_vector_shutdown_trap() {
         let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
@@ -2195,6 +2217,9 @@ mod tests {
         );
     }
 
+    /// A Pod deleted while a setup step runs: the step finishes, then `prepare_signal_handlers`
+    /// stops the script with 143 so the product never starts, and the EXIT trap still creates the
+    /// Vector shutdown file.
     #[test]
     fn sigterm_before_prepare_signal_handlers_keeps_the_product_from_starting() {
         let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
@@ -2225,6 +2250,7 @@ mod tests {
         );
     }
 
+    /// The note-only TERM trap is only a fallback. A script that set its own TERM trap keeps it.
     #[test]
     fn term_trap_set_before_the_commands_is_kept() {
         let log_dir = tempfile::tempdir().expect("a temporary directory can be created");

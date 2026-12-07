@@ -8,13 +8,21 @@
 /// called exits the script with status `143`. A product already started in that window is killed
 /// with the container instead of shut down gracefully.
 ///
-/// A SIGTERM before `prepare_signal_handlers` does not interrupt the commands before it. Without
-/// a TERM trap, the script runs as PID 1 of the container and ignores the signal until the
-/// termination grace period expires.
+/// A SIGTERM which arrives before `prepare_signal_handlers` does not stop the commands before it.
+/// Kubernetes sends SIGTERM to the container's first process (PID 1) when the Pod is deleted. The
+/// kernel drops it for PID 1 unless that process handles SIGTERM, and a plain script does not, so
+/// it runs on until the termination grace period expires.
+///
+/// An EXIT trap changes this, and
 /// [`manage_vector_shutdown_file_command`](crate::product_logging::framework::manage_vector_shutdown_file_command)
-/// and [`capture_shell_output`](crate::product_logging::framework::capture_shell_output) install a
-/// TERM trap that records the signal, and `prepare_signal_handlers` then exits with status `143`
-/// instead of starting the product.
+/// and [`capture_shell_output`](crate::product_logging::framework::capture_shell_output) both set
+/// one. To run the EXIT trap even when terminated, Bash then handles SIGTERM itself, and it does
+/// so at once: it runs the EXIT trap and exits with status `143`. The kernel then kills the command
+/// that was still running, such as a NameNode format or a database migration. So both
+/// commands also set a TERM trap whose function only notes the signal. Bash runs a TERM trap that
+/// the script set only after the command running in the foreground has finished, so that command
+/// completes and the script carries on. `prepare_signal_handlers` then sees the note and exits
+/// with status `143` instead of starting the product. The EXIT trap still runs on that exit.
 ///
 /// An example use could be
 /// ```text
@@ -166,6 +174,8 @@ mod tests {
         assert!(stdout.contains("tail-ran\n"));
     }
 
+    /// A SIGTERM noted before `prepare_signal_handlers` stops the script there with 143, so the
+    /// product does not start on a Pod that is being deleted.
     #[test]
     fn recorded_sigterm_keeps_the_product_from_starting() {
         let (exit_code, stdout) = run_container_script(&formatdoc! {"
