@@ -61,6 +61,11 @@ struct CertificateExpiry {
 }
 
 impl CertificateExpiry {
+    /// Returns the expiry times of a certificate that expires at `not_after`.
+    ///
+    /// The rotation deadline is `not_after` minus [`CERTIFICATE_EXPIRY_BUFFER`]. From then on,
+    /// [`CertificateResolver::needs_rotation`] returns `true`, so the certificate is replaced while
+    /// it is still valid.
     pub fn new(not_after: Time) -> Result<Self> {
         Ok(Self {
             not_after,
