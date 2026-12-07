@@ -1223,7 +1223,7 @@ mod snapshots {
 
     #[test]
     fn pass() {
-        // TODO (@Techassi): Re-add skip tests
+        // TODO (@Techassi): Re-add skip tests for object_from, merged_crd and try_convert
         let _settings_guard = test_utils::set_snapshot_path().bind_to_scope();
 
         glob!("../tests/inputs/pass", "*.rs", |path| {

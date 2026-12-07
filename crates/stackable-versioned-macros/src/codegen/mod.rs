@@ -16,7 +16,9 @@ pub struct VersionDefinition {
     /// Indicates that the container version is deprecated.
     pub deprecated: Option<String>,
 
-    /// Indicates that the generation of `From<OLD> for NEW` should be skipped.
+    /// Indicates that the generation of the `From` impls (and `TrackingFrom` impls if conversion
+    /// tracking is enabled) between this and the next version should be skipped. This affects both
+    /// directions (upgrade and downgrade) of all containers in the module.
     pub skip_from: bool,
 
     /// A validated Kubernetes API version.
