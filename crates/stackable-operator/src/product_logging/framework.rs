@@ -2,6 +2,7 @@
 
 use std::{cmp, fmt::Write, ops::Mul};
 
+use indoc::formatdoc;
 use snafu::{ResultExt, Snafu};
 
 use crate::{
@@ -1636,19 +1637,19 @@ touch {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE}"
 /// `stackable_sigterm_received` and the functions `stackable_create_vector_shutdown_file`,
 /// `stackable_run_exit_hooks` and `stackable_record_sigterm` are reserved.
 pub fn manage_vector_shutdown_file_command(stackable_log_dir: &str) -> String {
-    format!(
-        "{{
-{RUN_EXIT_HOOKS_FUNCTION}
-stackable_create_vector_shutdown_file() {{
-    {create_shutdown_file_command}
-}}
-{RECORD_SIGTERM}
-rm -f {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE} &&
-    stackable_vector_shutdown_shell=$BASHPID &&
-    trap stackable_run_exit_hooks EXIT
-}}",
+    formatdoc! {"
+        {{
+        {RUN_EXIT_HOOKS_FUNCTION}
+        stackable_create_vector_shutdown_file() {{
+            {create_shutdown_file_command}
+        }}
+        {RECORD_SIGTERM}
+        rm -f {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE} &&
+            stackable_vector_shutdown_shell=$BASHPID &&
+            trap stackable_run_exit_hooks EXIT
+        }}",
         create_shutdown_file_command = create_vector_shutdown_file_command(stackable_log_dir),
-    )
+    }
 }
 
 /// Alias of [`manage_vector_shutdown_file_command`], including its `EXIT` trap.

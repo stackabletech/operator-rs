@@ -43,6 +43,7 @@ educe.workspace = true
 futures.workspace = true
 http.workspace = true
 indexmap.workspace = true
+indoc.workspace = true
 java-properties.workspace = true
 jiff.workspace = true
 json-patch = { workspace = true, features = ["schemars"] }
