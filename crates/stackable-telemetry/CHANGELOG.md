@@ -15,8 +15,33 @@ All notable changes to this project will be documented in this file.
   - Add `OtlpMetricSettings`.
 - Set `service.instance.id` on the OTLP resource to a random UUID per process, so replicas of the
   same service export separate metric series. `OTEL_RESOURCE_ATTRIBUTES` overrides it ([#1332]).
+- Record the `http.server.request.duration` histogram defined by the HTTP metric semantic
+  conventions in `AxumTraceLayer`. It has no client addresses, raw paths or header values beyond
+  an `http` or `https` scheme ([#1333]).
+  - Add `TraceLayer::with_meter` to record through a given meter. Without it, the histogram comes
+    from the global meter provider when the layer is applied, so build the router after
+    `Tracing::init`.
+  - Add `TraceLayer::with_url_scheme` to set the `url.scheme` recorded for a request without a
+    `Forwarded` or `X-Forwarded-Proto` header naming `http` or `https`. It defaults to `http`.
+  - Record a request whose future is dropped before it produced a response, for example on a
+    client timeout, with `error.type` `cancelled` and no status code ([#1333]).
+
+### Changed
+
+- BREAKING: `RequestExt` has four more methods, `http_request_method`, `http_route`,
+  `network_protocol_version` and `url_scheme`, from which spans and the request duration metric
+  read the same values. `RequestExt::span_name` writes a method the conventions do not list as
+  known as `HTTP`. This changes span output ([#1333]):
+  - A method the HTTP semantic conventions do not list as known is recorded as `_OTHER`, with the
+    original in `http.request.method_original`, and the span name starts with `HTTP` instead of
+    the method.
+  - `url.scheme` is the scheme from a `Forwarded` or `X-Forwarded-Proto` header if it is `http` or
+    `https`, otherwise the scheme set with `TraceLayer::with_url_scheme`. The scheme in the request
+    URI, which is empty for the usual origin-form request, is no longer used.
+  - `network.protocol.version` is recorded.
 
 [#1332]: https://github.com/stackabletech/operator-rs/pull/1332
+[#1333]: https://github.com/stackabletech/operator-rs/pull/1333
 
 ## [0.6.6] - 2026-11-03
 
