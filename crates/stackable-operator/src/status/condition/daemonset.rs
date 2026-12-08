@@ -16,6 +16,7 @@ use crate::status::condition::{
 #[derive(Default)]
 pub struct DaemonSetConditionBuilder {
     daemon_sets: Vec<DaemonSet>,
+    availability_if_empty: ClusterConditionStatus,
 }
 
 impl ConditionBuilder for DaemonSetConditionBuilder {
@@ -25,12 +26,24 @@ impl ConditionBuilder for DaemonSetConditionBuilder {
 }
 
 impl DaemonSetConditionBuilder {
+    /// Sets the availability which is reported if no DaemonSets are added.
+    ///
+    /// Defaults to available, so that the builder can be combined with the builders of other
+    /// workloads.
+    pub fn set_availability_if_empty(&mut self, availability: ClusterConditionStatus) {
+        self.availability_if_empty = availability;
+    }
+
     pub fn add(&mut self, ds: DaemonSet) {
         self.daemon_sets.push(ds);
     }
 
     fn available(&self) -> ClusterCondition {
-        let mut available = ClusterConditionStatus::True;
+        let mut available = if self.daemon_sets.is_empty() {
+            self.availability_if_empty.clone()
+        } else {
+            ClusterConditionStatus::True
+        };
         let mut unavailable_resources = vec![];
 
         for ds in &self.daemon_sets {
@@ -50,6 +63,9 @@ impl DaemonSetConditionBuilder {
         let message = match available {
             ClusterConditionStatus::True => {
                 "All DaemonSet have the requested amount of ready replicas.".to_string()
+            }
+            ClusterConditionStatus::False if self.daemon_sets.is_empty() => {
+                "No DaemonSet found.".to_string()
             }
             ClusterConditionStatus::False => {
                 format!("DaemonSet {unavailable_resources:?} missing ready replicas.")
@@ -89,6 +105,7 @@ impl DaemonSetConditionBuilder {
 #[cfg(test)]
 mod tests {
     use k8s_openapi::api::apps::v1::{DaemonSet, DaemonSetStatus};
+    use rstest::rstest;
 
     use crate::status::condition::{
         ClusterCondition, ClusterConditionStatus, ClusterConditionType, ConditionBuilder,
@@ -121,6 +138,50 @@ mod tests {
         assert_eq!(
             DaemonSetConditionBuilder::daemon_set_available(&ds),
             ClusterConditionStatus::False
+        );
+    }
+
+    #[rstest]
+    #[case::default(
+        None,
+        ClusterConditionStatus::True,
+        "All DaemonSet have the requested amount of ready replicas."
+    )]
+    #[case::not_available(
+        Some(ClusterConditionStatus::False),
+        ClusterConditionStatus::False,
+        "No DaemonSet found."
+    )]
+    #[case::unknown(
+        Some(ClusterConditionStatus::Unknown),
+        ClusterConditionStatus::Unknown,
+        "DaemonSet status cannot be determined."
+    )]
+    fn condition_without_daemon_sets(
+        #[case] availability_if_empty: Option<ClusterConditionStatus>,
+        #[case] expected_status: ClusterConditionStatus,
+        #[case] expected_message: &str,
+    ) {
+        let mut ds_condition_builder = DaemonSetConditionBuilder::default();
+        if let Some(availability) = availability_if_empty {
+            ds_condition_builder.set_availability_if_empty(availability);
+        }
+
+        let condition = ds_condition_builder.available();
+
+        assert_eq!(expected_status, condition.status);
+        assert_eq!(Some(expected_message), condition.message.as_deref());
+    }
+
+    #[test]
+    fn availability_if_empty_is_ignored_with_daemon_sets() {
+        let mut ds_condition_builder = DaemonSetConditionBuilder::default();
+        ds_condition_builder.set_availability_if_empty(ClusterConditionStatus::False);
+        ds_condition_builder.add(build_ds(1));
+
+        assert_eq!(
+            ClusterConditionStatus::True,
+            ds_condition_builder.available().status
         );
     }
 

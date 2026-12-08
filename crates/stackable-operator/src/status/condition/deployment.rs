@@ -16,6 +16,7 @@ use crate::status::condition::{
 #[derive(Default)]
 pub struct DeploymentConditionBuilder {
     deployments: Vec<Deployment>,
+    availability_if_empty: ClusterConditionStatus,
 }
 
 impl ConditionBuilder for DeploymentConditionBuilder {
@@ -25,12 +26,24 @@ impl ConditionBuilder for DeploymentConditionBuilder {
 }
 
 impl DeploymentConditionBuilder {
+    /// Sets the availability which is reported if no Deployments are added.
+    ///
+    /// Defaults to available, so that the builder can be combined with the builders of other
+    /// workloads.
+    pub fn set_availability_if_empty(&mut self, availability: ClusterConditionStatus) {
+        self.availability_if_empty = availability;
+    }
+
     pub fn add(&mut self, deployment: Deployment) {
         self.deployments.push(deployment);
     }
 
     fn available(&self) -> ClusterCondition {
-        let mut available = ClusterConditionStatus::True;
+        let mut available = if self.deployments.is_empty() {
+            self.availability_if_empty.clone()
+        } else {
+            ClusterConditionStatus::True
+        };
         let mut unavailable_resources = vec![];
         for deployment in &self.deployments {
             let current_status = Self::deployment_available(deployment);
@@ -49,6 +62,9 @@ impl DeploymentConditionBuilder {
         let message = match available {
             ClusterConditionStatus::True => {
                 "All Deployments have the requested amount of ready replicas.".to_string()
+            }
+            ClusterConditionStatus::False if self.deployments.is_empty() => {
+                "No Deployment found.".to_string()
             }
             ClusterConditionStatus::False => {
                 format!("Deployment {unavailable_resources:?} missing ready replicas.")
@@ -93,6 +109,7 @@ impl DeploymentConditionBuilder {
 #[cfg(test)]
 mod tests {
     use k8s_openapi::api::apps::v1::{Deployment, DeploymentSpec, DeploymentStatus};
+    use rstest::rstest;
 
     use crate::status::condition::{
         ClusterCondition, ClusterConditionStatus, ClusterConditionType, ConditionBuilder,
@@ -137,6 +154,50 @@ mod tests {
         assert_eq!(
             DeploymentConditionBuilder::deployment_available(&deployment),
             ClusterConditionStatus::False
+        );
+    }
+
+    #[rstest]
+    #[case::default(
+        None,
+        ClusterConditionStatus::True,
+        "All Deployments have the requested amount of ready replicas."
+    )]
+    #[case::not_available(
+        Some(ClusterConditionStatus::False),
+        ClusterConditionStatus::False,
+        "No Deployment found."
+    )]
+    #[case::unknown(
+        Some(ClusterConditionStatus::Unknown),
+        ClusterConditionStatus::Unknown,
+        "Deployment status cannot be determined."
+    )]
+    fn condition_without_deployments(
+        #[case] availability_if_empty: Option<ClusterConditionStatus>,
+        #[case] expected_status: ClusterConditionStatus,
+        #[case] expected_message: &str,
+    ) {
+        let mut deployment_condition_builder = DeploymentConditionBuilder::default();
+        if let Some(availability) = availability_if_empty {
+            deployment_condition_builder.set_availability_if_empty(availability);
+        }
+
+        let condition = deployment_condition_builder.available();
+
+        assert_eq!(expected_status, condition.status);
+        assert_eq!(Some(expected_message), condition.message.as_deref());
+    }
+
+    #[test]
+    fn availability_if_empty_is_ignored_with_deployments() {
+        let mut deployment_condition_builder = DeploymentConditionBuilder::default();
+        deployment_condition_builder.set_availability_if_empty(ClusterConditionStatus::False);
+        deployment_condition_builder.add(build_deployment(3, 3));
+
+        assert_eq!(
+            ClusterConditionStatus::True,
+            deployment_condition_builder.available().status
         );
     }
 
