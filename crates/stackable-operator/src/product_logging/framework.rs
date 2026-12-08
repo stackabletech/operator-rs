@@ -159,14 +159,13 @@ const RECORD_SIGTERM: &str = r"stackable_record_sigterm() {
 /// outlives the script keeps its end open forever, so a watchdog kills `tee` after five seconds
 /// instead of letting the container hang. `set +e` keeps a failing `wait` or `kill` from changing
 /// the script's exit code under `set -e`.
-const WAIT_FOR_TEE_FUNCTION: &str = "\
-stackable_wait_for_tee() {
+const WAIT_FOR_TEE_FUNCTION: &str = r#"stackable_wait_for_tee() {
     exec > /dev/null 2>&1
     set +e
-    { sleep 5; kill ${stackable_tee_pids[*]}; } &
-    wait ${stackable_tee_pids[*]}
+    { sleep 5; kill "${stackable_tee_pids[@]}"; } &
+    wait "${stackable_tee_pids[@]}"
     kill $!
-}";
+}"#;
 
 /// Create a Bash command which filters stdout and stderr according to the given log configuration
 /// and additionally stores the output in log files
@@ -1819,8 +1818,8 @@ mod tests {
             stackable_wait_for_tee() {
                 exec > /dev/null 2>&1
                 set +e
-                { sleep 5; kill ${stackable_tee_pids[*]}; } &
-                wait ${stackable_tee_pids[*]}
+                { sleep 5; kill \"${stackable_tee_pids[@]}\"; } &
+                wait \"${stackable_tee_pids[@]}\"
                 kill $!
             }
             declare -gA stackable_tee_pids
@@ -1853,8 +1852,8 @@ mod tests {
             stackable_wait_for_tee() {
                 exec > /dev/null 2>&1
                 set +e
-                { sleep 5; kill ${stackable_tee_pids[*]}; } &
-                wait ${stackable_tee_pids[*]}
+                { sleep 5; kill \"${stackable_tee_pids[@]}\"; } &
+                wait \"${stackable_tee_pids[@]}\"
                 kill $!
             }
             declare -gA stackable_tee_pids
