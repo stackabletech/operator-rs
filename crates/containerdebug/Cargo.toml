@@ -18,4 +18,4 @@ stackable-shared = { path = "../stackable-shared", default-features = false }
 stackable-telemetry = { path = "../stackable-telemetry", default-features = false, features = ["clap"] }
 
 [build-dependencies]
-built = { workspace = true, features = ["chrono", "git2"] }
+built = { workspace = true, features = ["jiff", "git2"] }
