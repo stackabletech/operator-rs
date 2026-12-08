@@ -14,8 +14,8 @@ async-trait = "0.1.92"
 axum = { version = "0.8.9", features = ["http2"] }
 base16ct = "1.0"
 base64 = "0.23"
-built = "0.8.1"
-clap = { version = "4.6.8", features = ["derive", "cargo", "env"] }
+built = "0.9.0"
+clap = { version = "4.6.10", features = ["derive", "cargo", "env"] }
 const_format = "0.2.37"
 # The RustCrypto crates const-oid, ecdsa, p256, rand_core, rsa, sha2, signature and x509-cert have
 # to be bumped together. `stackable-certs` builds certificates for both ECDSA and RSA keypairs, so
@@ -34,14 +34,13 @@ educe = { version = "0.8.2", default-features = false, features = ["Clone", "Deb
 either = "1.19.0"
 futures = "0.3.34"
 futures-util = "0.3.34"
-hickory-resolver = "0.26.3"
-http = "1.5.0"
-humantime = "2.4.0"
+hickory-resolver = "0.26.4"
+http = "1.6.0"
 indexmap = "2.14.2"
 indoc = "2.0.8"
-jiff = "1.0.1"
+jiff = "1.1.0"
 insta = { version = "1.49.0", features = ["glob"] }
-hyper = { version = "1.12.0", features = ["full"] }
+hyper = { version = "1.13.1", features = ["full"] }
 hyper-util = "0.1.21"
 itertools = "0.15.0"
 java-properties = "2.0.0"
@@ -53,8 +52,8 @@ json-patch = "4.2.0"
 k8s-openapi = { version = "0.29.0", default-features = false, features = ["schemars", "v1_36"] }
 # We use rustls instead of openssl for easier portability, e.g. so that we can build stackablectl without the need to vendor (build from source) openssl
 # We use ring instead of aws-lc-rs, as this currently fails to build in "make run-dev"
-kube = { version = "5.2.0", default-features = false, features = ["client", "jsonpatch", "runtime", "derive", "admission", "rustls-tls", "ring"] }
-local-ip-address = "0.6.13"
+kube = { version = "5.3.0", default-features = false, features = ["client", "jsonpatch", "runtime", "derive", "admission", "rustls-tls", "ring"] }
+local-ip-address = "0.6.15"
 opentelemetry = "0.33.1"
 opentelemetry_sdk = { version = "0.33.1", features = ["rt-tokio"] }
 opentelemetry-appender-tracing = "0.33.1"
@@ -63,7 +62,7 @@ opentelemetry-semantic-conventions = "0.33.1"
 # Part of the RustCrypto ecosystem, see the const-oid comment above.
 p256 = { version = "0.14.0", features = ["ecdsa"] }
 paste = "1.0.15"
-pin-project = "1.1.13"
+pin-project = "1.2.0"
 prettyplease = "0.3.0"
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
@@ -74,15 +73,15 @@ rand_core = "0.10.1"
 regex = "1.13.2"
 # Part of the RustCrypto ecosystem, see the const-oid comment above
 rsa = { version = "0.10.0", features = ["pkcs1v15"] }
-rstest = "0.28.0"
-rstest_reuse = "0.7.1"
+rstest = "0.29.1"
+rstest_reuse = "0.7.2"
 schemars = { version = "1.2.3", features = ["url2"] }
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 yaml_serde = "0.10.7"
 # Part of the RustCrypto ecosystem, see the const-oid comment above.
-sha2 = { version = "0.11.1", features = ["oid"] }
+sha2 = { version = "0.11.3", features = ["oid"] }
 # Part of the RustCrypto ecosystem, see the const-oid comment above.
 signature = "3.0.0"
 similar-asserts = "2.0.0"
@@ -90,7 +89,7 @@ snafu = "0.9.2"
 stackable-operator-derive = { path = "stackable-operator-derive" }
 strum = { version = "0.28.0", features = ["derive"] }
 syn = "3.0.10"
-sysinfo = "0.40.4"
+sysinfo = "0.40.5"
 tempfile = "3.27.0"
 time = { version = "0.3.55" }
 tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "fs"] }
@@ -103,12 +102,12 @@ tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-opentelemetry = "0.34.0"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
-trybuild = "1.0.125"
-url = { version = "2.5.8", features = ["serde"] }
+trybuild = "1.0.126"
+url = { version = "2.5.9", features = ["serde"] }
 uuid = "1.29.3"
 winnow = "1.0.5"
 # Part of the RustCrypto ecosystem, see the const-oid comment above.
-x509-cert = { version = "0.3.0", features = ["builder"] }
+x509-cert = { version = "0.3.1", features = ["builder"] }
 xml = "1.4.0"
 zeroize = "1.9.2"
 

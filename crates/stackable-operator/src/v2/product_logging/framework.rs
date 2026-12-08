@@ -499,6 +499,12 @@ mod tests {
                         "memory": "128Mi",
                     },
                 },
+                "securityContext": {
+                    "allowPrivilegeEscalation": false,
+                    "capabilities": {
+                        "drop": ["ALL"],
+                    },
+                },
                 "volumeMounts": [
                     {
                         "mountPath": "/stackable/config/vector.yaml",

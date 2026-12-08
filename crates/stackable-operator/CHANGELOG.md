@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- BREAKING: `ContainerBuilder::new` and `ContainerBuilder::default` are removed. Use
+  `ContainerBuilder::with_stackable_defaults`, which sets the container `securityContext` to
+  `SecurityContextBuilder::with_stackable_defaults`. Vector, git-sync and
+  `v2::builder::pod::container::new_container_builder` go through it. `ContainerBuilder::security_context`
+  replaces it ([#1347]).
+
+[#1347]: https://github.com/stackabletech/operator-rs/pull/1347
+
+## [0.123.0] - 2026-12-02
+
 ### Added
 
 - Add `utils::crds::raw_any_nullable_value_schema`, which accepts any JSON value (not only objects) ([#1326]).
