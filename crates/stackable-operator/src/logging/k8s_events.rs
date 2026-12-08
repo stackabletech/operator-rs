@@ -9,8 +9,12 @@ use kube::runtime::{
 
 use super::controller::ReconcilerError;
 
-/// Converts an [`Error`] into a publishable Kubernetes [`Event`]
-fn error_to_event<E: ReconcilerError>(err: &E) -> Event {
+/// Renders the given error with all of its sources, truncated to the size which is allowed for
+/// the note of an [`Event`].
+///
+/// This is the message which is shown to the user for a failed reconciliation, in the Event as
+/// well as in the status.
+pub(crate) fn error_message(err: &dyn Error) -> String {
     // Walk the whole error chain, so that we get all the full reason for the error
     let mut error = err.to_string();
     let mut source = err.source();
@@ -22,10 +26,15 @@ fn error_to_event<E: ReconcilerError>(err: &E) -> Event {
 
     message::truncate_with_ellipsis(&mut error, 1024);
 
+    error
+}
+
+/// Converts an [`Error`] into a publishable Kubernetes [`Event`]
+fn error_to_event<E: ReconcilerError>(err: &E) -> Event {
     Event {
         type_: EventType::Warning,
         reason: err.category().to_string(),
-        note: Some(error),
+        note: Some(error_message(err)),
         action: "Reconcile".to_string(),
         secondary: err.secondary_object().map(Into::into),
     }

@@ -1,2 +1,2 @@
 pub mod controller;
-mod k8s_events;
+pub(crate) mod k8s_events;
