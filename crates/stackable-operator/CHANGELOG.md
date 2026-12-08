@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Add `v2::cluster_resources::list_deployed_cluster_resources`, which lists the deployed resources
+  of a cluster from its metadata, so that the status can be computed from them if a reconciliation
+  failed ([#XXXX]).
+
+[#XXXX]: https://github.com/stackabletech/operator-rs/pull/XXXX
+
 ## [0.123.0] - 2026-12-02
 
 ### Added
