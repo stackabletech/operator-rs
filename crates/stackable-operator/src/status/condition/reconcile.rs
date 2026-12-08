@@ -6,6 +6,9 @@ use crate::{
     },
 };
 
+/// The reason of the [`ClusterConditionType::Synced`] condition if the reconciliation is paused.
+pub(super) const RECONCILIATION_PAUSED_REASON: &str = "ReconciliationPaused";
+
 /// Builds the [`ClusterConditionType::Synced`] condition from the outcome of a reconciliation.
 ///
 /// The condition must be built for a successful reconciliation as well. Conditions which no
@@ -31,11 +34,12 @@ impl ReconcileConditionBuilder {
 
     /// Creates the builder for a cluster whose reconciliation is paused.
     ///
-    /// A paused cluster is not synced, because the cluster spec is not applied.
+    /// A paused cluster is not synced, because the cluster spec is not applied. The condition is
+    /// still good, see [`ClusterCondition::is_good`].
     pub fn reconciliation_paused() -> Self {
         Self {
             not_synced: Some((
-                "ReconciliationPaused".to_string(),
+                RECONCILIATION_PAUSED_REASON.to_string(),
                 "The cluster reconciliation is paused. The cluster spec is not applied."
                     .to_string(),
             )),
@@ -126,6 +130,29 @@ mod tests {
                 last_transition_time: None,
             },
             ReconcileConditionBuilder::reconciliation_paused().synced_condition()
+        );
+    }
+
+    #[test]
+    fn only_a_synced_or_a_paused_reconciliation_is_good() {
+        let error = Error::Dereference {
+            source: MissingAuthenticationClassError,
+        };
+
+        assert!(
+            ReconcileConditionBuilder::synced()
+                .synced_condition()
+                .is_good()
+        );
+        assert!(
+            ReconcileConditionBuilder::reconciliation_paused()
+                .synced_condition()
+                .is_good()
+        );
+        assert!(
+            !ReconcileConditionBuilder::not_synced(&error)
+                .synced_condition()
+                .is_good()
         );
     }
 

@@ -151,7 +151,7 @@ impl std::fmt::Display for ClusterCondition {
 impl ClusterCondition {
     /// Returns if the [`ClusterCondition`] is considered to be in a good /
     /// healthy state.
-    pub const fn is_good(&self) -> bool {
+    pub fn is_good(&self) -> bool {
         match self.type_ {
             ClusterConditionType::Available => match self.status {
                 ClusterConditionStatus::False | ClusterConditionStatus::Unknown => false,
@@ -174,7 +174,11 @@ impl ClusterCondition {
                 ClusterConditionStatus::False => true,
             },
             ClusterConditionType::Synced => match self.status {
-                ClusterConditionStatus::False | ClusterConditionStatus::Unknown => false,
+                // A requested pause is not a fault.
+                ClusterConditionStatus::False => {
+                    self.reason.as_deref() == Some(reconcile::RECONCILIATION_PAUSED_REASON)
+                }
+                ClusterConditionStatus::Unknown => false,
                 ClusterConditionStatus::True => true,
             },
         }
