@@ -231,7 +231,7 @@ stackable_wait_for_tee() {
 /// }
 /// args.push("echo Test".into());
 ///
-/// let init_container = ContainerBuilder::new("init")
+/// let init_container = ContainerBuilder::with_stackable_defaults("init")
 ///     .unwrap()
 ///     .command(vec!["bash".to_string(), "-c".to_string()])
 ///     .args(vec![args.join(" && ")])
@@ -1483,7 +1483,7 @@ sinks:
 ///     .build();
 ///
 /// pod_builder.add_container(
-///     ContainerBuilder::new("application")
+///     ContainerBuilder::with_stackable_defaults("application")
 ///         .unwrap()
 ///         .image_from_product_image(&resolved_product_image)
 ///         .args(vec![format!(
@@ -1530,7 +1530,7 @@ pub fn vector_container(
         LogLevel::INFO
     };
 
-    Ok(ContainerBuilder::new("vector")
+    Ok(ContainerBuilder::with_stackable_defaults("vector")
         .context(CreateContainerSnafu)?
         .image_from_product_image(image)
         .command(vec![
@@ -1588,7 +1588,7 @@ kill $vector_pid
 ///     product_logging::framework::create_vector_shutdown_file_command(STACKABLE_LOG_DIR),
 /// ];
 ///
-/// let container = ContainerBuilder::new("init")
+/// let container = ContainerBuilder::with_stackable_defaults("init")
 ///     .unwrap()
 ///     .image("oci.stackable.tech/sdp/my-product:1.0.0-stackable1.0.0")
 ///     .command(vec!["bash".to_string(), "-c".to_string()])

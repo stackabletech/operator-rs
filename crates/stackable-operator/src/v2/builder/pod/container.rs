@@ -45,9 +45,10 @@ pub enum Error {
     },
 }
 
-/// Infallible variant of [`crate::builder::pod::container::ContainerBuilder::new`]
+/// Infallible variant of [`crate::builder::pod::container::ContainerBuilder::with_stackable_defaults`]
 pub fn new_container_builder(container_name: &ContainerName) -> ContainerBuilder {
-    ContainerBuilder::new(container_name.as_ref()).expect("should be a valid container name")
+    ContainerBuilder::with_stackable_defaults(container_name.as_ref())
+        .expect("should be a valid container name")
 }
 
 attributed_string_type! {

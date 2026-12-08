@@ -465,7 +465,7 @@ impl Struct {
         ver_ctx: VersionContext<'_>,
         mod_gen_ctx: ModuleGenerationContext<'_>,
     ) -> Option<TokenStream> {
-        if mod_gen_ctx.skip.from.is_present() || self.common.options.skip_from {
+        if self.common.skip_from(ver_ctx, mod_gen_ctx) {
             return None;
         }
 

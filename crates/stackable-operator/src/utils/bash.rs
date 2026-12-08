@@ -102,7 +102,7 @@ wait_for_termination()
 /// status and stdout.
 #[cfg(test)]
 pub(crate) fn run_container_script(script: &str) -> (i32, String) {
-    let output = std::process::Command::new("/bin/bash")
+    let output = std::process::Command::new("bash")
         .args(["-euo", "pipefail", "-c", script])
         .output()
         .expect("bash should be executable in the test environment");

@@ -55,6 +55,11 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
     requests:
       cpu: 100m
       memory: 64Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
   volumeMounts:
   - mountPath: /tmp/git
     name: content-from-git-0
@@ -120,6 +125,11 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
     requests:
       cpu: 100m
       memory: 64Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
   volumeMounts:
   - mountPath: /tmp/git
     name: content-from-git-1
@@ -180,6 +190,11 @@ expression: "yaml_serde::to_string(&git_sync_resources.git_sync_init_containers)
     requests:
       cpu: 100m
       memory: 64Mi
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+      - ALL
   volumeMounts:
   - mountPath: /tmp/git
     name: content-from-git-2

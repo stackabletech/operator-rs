@@ -9,7 +9,7 @@ use syn::{Attribute, Ident};
 use crate::{
     attrs::container::StructCrdArguments,
     codegen::{
-        VersionDefinition,
+        VersionContext, VersionDefinition,
         container::{r#enum::Enum, r#struct::Struct},
         module::ModuleGenerationContext,
     },
@@ -30,6 +30,19 @@ pub struct CommonContainerData {
 
     /// A collection of container idents used for different purposes.
     pub idents: ContainerIdents,
+}
+
+impl CommonContainerData {
+    /// Returns whether the `From` impls between the current and next version (defined by
+    /// `ver_ctx`) should be skipped, based on the module-, version- and container-level
+    /// `skip(from)` flags.
+    pub fn skip_from(
+        &self,
+        ver_ctx: VersionContext<'_>,
+        mod_gen_ctx: ModuleGenerationContext<'_>,
+    ) -> bool {
+        mod_gen_ctx.skip.from.is_present() || ver_ctx.version.skip_from || self.options.skip_from
+    }
 }
 
 /// Supported types of containers, structs and enums.

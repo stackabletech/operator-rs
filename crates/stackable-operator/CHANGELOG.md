@@ -4,23 +4,48 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- BREAKING: `ContainerBuilder::new` and `ContainerBuilder::default` are removed. Use
+  `ContainerBuilder::with_stackable_defaults`, which sets the container `securityContext` to
+  `SecurityContextBuilder::with_stackable_defaults`. Vector, git-sync and
+  `v2::builder::pod::container::new_container_builder` go through it. `ContainerBuilder::security_context`
+  replaces it ([#1347]).
+
+### Fixed
+
+- `capture_shell_output` and `manage_vector_shutdown_file_command` (and its alias
+  `remove_vector_shutdown_file_command`) can be used in one script. Both set the same EXIT trap,
+  which first waits for the `tee` processes and then creates the Vector shutdown file ([#1345]).
+- Deleting a Pod no longer cuts off a command that is still running in a script using
+  `capture_shell_output` or `manage_vector_shutdown_file_command`, such as an HDFS NameNode format
+  in an init container or a database migration. The command finishes, and `prepare_signal_handlers`
+  then exits with status `143` instead of starting the product ([#1345]).
+
+[#1345]: https://github.com/stackabletech/operator-rs/pull/1345
+[#1347]: https://github.com/stackabletech/operator-rs/pull/1347
+
+## [0.123.0] - 2026-12-02
+
 ### Added
 
 - Add `utils::crds::raw_any_nullable_value_schema`, which accepts any JSON value (not only objects) ([#1326]).
 - Add `product_logging::framework::manage_vector_shutdown_file_command`. It removes the Vector shutdown
   file and installs an `EXIT` trap which creates it again, so Vector also shuts down when `set -e` aborts
   the script. A trailing `create_vector_shutdown_file_command` is not needed ([#1265]).
+- BREAKING: Add the `--otel-metric-exporter-enabled` CLI argument (env: `OTEL_METRIC_EXPORTER_ENABLED`)
+  to `CommonOptions`, and so to `RunArguments`. The new public field on `TelemetryOptions`, which
+  `CommonOptions::telemetry` contains, breaks struct literals of `TelemetryOptions`. See the
+  [stackable-telemetry changelog](../stackable-telemetry/CHANGELOG.md) ([#1332]).
 
 ### Changed
 
 - Bump `kube` to `5.2.0`, which fixes RUSTSEC-2026-0600 ([#1340]).
 - `remove_vector_shutdown_file_command` now also installs the `EXIT` trap of
   `manage_vector_shutdown_file_command`, replacing any `EXIT` trap the script set before ([#1265]).
-- A SIGTERM before `prepare_signal_handlers` still lets the running command finish, e.g. a database
-  migration, but `prepare_signal_handlers` then exits the script with status `143` instead of starting
-  the product. This applies to scripts using `manage_vector_shutdown_file_command` or
-  `capture_shell_output`. Before, the script ignored the SIGTERM as PID 1 and started the product
-  ([#1265], [#1345]).
+- With the `EXIT` trap of `manage_vector_shutdown_file_command`, a SIGTERM before `prepare_signal_handlers`
+  exits the script with status `143` at once and kills the commands still running, e.g. a database
+  migration. Before, the script ignored it as PID 1 until the termination grace period expired ([#1265]).
 
 ### Fixed
 
@@ -47,8 +72,9 @@ All notable changes to this project will be documented in this file.
 - `product_logging::framework::capture_shell_output` no longer loses the output of short-lived
   containers such as init containers. When stdout or stderr go to the console and to a file, the
   generated command now sets an EXIT trap that waits up to five seconds for its `tee` processes.
-  Callers must not set their own EXIT trap. `manage_vector_shutdown_file_command` and
-  `remove_vector_shutdown_file_command` share it ([#1336]).
+  Callers must not set their own EXIT trap. With the trap, Bash handles SIGTERM even as PID 1, so a
+  container without a TERM trap stops at once on Pod deletion instead of running until the
+  termination grace period expires ([#1336]).
 
 ### Deprecated
 
@@ -62,12 +88,12 @@ All notable changes to this project will be documented in this file.
 
 [#1265]: https://github.com/stackabletech/operator-rs/pull/1265
 [#1326]: https://github.com/stackabletech/operator-rs/pull/1326
+[#1332]: https://github.com/stackabletech/operator-rs/pull/1332
 [#1336]: https://github.com/stackabletech/operator-rs/pull/1336
 [#1338]: https://github.com/stackabletech/operator-rs/pull/1338
 [#1339]: https://github.com/stackabletech/operator-rs/pull/1339
 [#1340]: https://github.com/stackabletech/operator-rs/pull/1340
 [#1341]: https://github.com/stackabletech/operator-rs/pull/1341
-[#1345]: https://github.com/stackabletech/operator-rs/pull/1345
 
 ## [0.122.0] - 2026-11-03
 
