@@ -11,9 +11,9 @@ All notable changes to this project will be documented in this file.
   [rustls/rustls#3499](https://github.com/rustls/rustls/pull/3499). Crates that use rustls
   themselves must switch as well: drop the rustls `ring` feature and replace `rustls::crypto::ring`
   with `rustls::crypto::aws_lc_rs`. With both providers enabled, rustls has no default provider and
-  creating the Kubernetes client panics ([#XXXX])
+  creating the Kubernetes client panics ([#1353]).
 
-[#XXXX]: https://github.com/stackabletech/operator-rs/pull/XXXX
+[#1353]: https://github.com/stackabletech/operator-rs/pull/1353
 
 ## [0.11.0] - 2026-11-03
 
