@@ -174,7 +174,7 @@ mod tests {
         assert!(stdout.contains("tail-ran\n"));
     }
 
-    /// A SIGTERM noted before `prepare_signal_handlers` stops the script there with 143, so the
+    /// A SIGTERM received before `prepare_signal_handlers` stops the script there with 143, so the
     /// product does not start on a Pod that is being deleted.
     #[test]
     fn recorded_sigterm_keeps_the_product_from_starting() {
