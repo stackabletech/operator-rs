@@ -154,11 +154,18 @@ const RECORD_SIGTERM: &str = r"stackable_record_sigterm() {
 
 /// Waits for the `tee` processes in `stackable_tee_pids`, at most for five seconds.
 ///
-/// A `tee` only finishes once nobody writes into its pipe any more. Redirecting the script's
-/// stdout and stderr to /dev/null closes the script's end of the pipes. A background process that
-/// outlives the script keeps its end open forever, so a watchdog kills `tee` after five seconds
-/// instead of letting the container hang. `set +e` keeps a failing `wait` or `kill` from changing
-/// the script's exit code under `set -e`.
+/// A `tee` only finishes once every process that can write into its pipe has closed it, usually by
+/// exiting. Redirecting the script's stdout and stderr to /dev/null closes the script's end. A
+/// background process the script started and that is still running keeps its end open, and `tee`
+/// would wait for it forever, so a watchdog kills `tee` after five seconds.
+///
+/// Five seconds is generous on purpose. Without such a background process, `tee` finishes within
+/// milliseconds, but an init container can be slow or resource-constrained, and `tee` then needs a
+/// moment to write the last output. The bound only delays a Pod whose script left a background
+/// process running.
+///
+/// `set +e` stays in effect for the rest of the EXIT trap. The script is exiting anyway, and under
+/// `set -e` a failing `wait`, `kill` or Vector shutdown hook could replace the script's exit code.
 const WAIT_FOR_TEE_FUNCTION: &str = r#"stackable_wait_for_tee() {
     exec > /dev/null 2>&1
     set +e

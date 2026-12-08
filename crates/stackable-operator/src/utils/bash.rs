@@ -8,21 +8,29 @@
 /// called exits the script with status `143`. A product already started in that window is killed
 /// with the container instead of shut down gracefully.
 ///
-/// A SIGTERM which arrives before `prepare_signal_handlers` does not stop the commands before it.
-/// Kubernetes sends SIGTERM to the container's first process (PID 1) when the Pod is deleted. The
-/// kernel drops it for PID 1 unless that process handles SIGTERM, and a plain script does not, so
-/// it runs on until the termination grace period expires.
+/// A SIGTERM which arrives before `prepare_signal_handlers` does not stop the command that is
+/// running. Kubernetes sends SIGTERM to the container's first process when the Pod is deleted.
+/// That process is Bash, and how it reacts depends on the script's traps:
 ///
-/// An EXIT trap changes this, and
+/// - If the script has _no_ trap at all, the kernel drops the signal. It delivers SIGTERM to the
+///   first process of a container _only_ when that process has a handler for it. So the script
+///   (`bash -c '…'`) continues until the termination grace period expires and Kubernetes sends a
+///   SIGKILL, which can't be ignored.
+/// - With an EXIT trap, Bash handles SIGTERM itself, so that it can run the EXIT trap. It does so
+///   immediately when a SIGTERM arrives: it runs the EXIT trap, exits with status `143`, and the
+///   running command dies with the container.
+/// - But when the script itself sets a TERM trap, Bash runs that trap only after the command
+///   running in the foreground has finished. The script then carries on.
+///
 /// [`manage_vector_shutdown_file_command`](crate::product_logging::framework::manage_vector_shutdown_file_command)
-/// and [`capture_shell_output`](crate::product_logging::framework::capture_shell_output) both set
-/// one. To run the EXIT trap even when terminated, Bash then handles SIGTERM itself, and it does
-/// so at once: it runs the EXIT trap and exits with status `143`. The kernel then kills the command
-/// that was still running, such as a NameNode format or a database migration. So both
-/// commands also set a TERM trap whose function only notes the signal. Bash runs a TERM trap that
-/// the script set only after the command running in the foreground has finished, so that command
-/// completes and the script carries on. `prepare_signal_handlers` then sees the note and exits
-/// with status `143` instead of starting the product. The EXIT trap still runs on that exit.
+/// and [`capture_shell_output`](crate::product_logging::framework::capture_shell_output) set an
+/// EXIT trap, so they also set an _explicit_ TERM trap, unless the script already has one, which
+/// only records the signal. The running command, such as a NameNode format or a database
+/// migration, finishes. `prepare_signal_handlers` then sees the recorded signal and exits with
+/// status `143` instead of starting the product, and the EXIT trap still runs on that exit.
+///
+/// Until `prepare_signal_handlers`, that TERM trap makes a running `wait` builtin return early,
+/// with status `143`, when the SIGTERM arrives.
 ///
 /// An example use could be
 /// ```text
@@ -180,6 +188,7 @@ mod tests {
     fn recorded_sigterm_keeps_the_product_from_starting() {
         let (exit_code, stdout) = run_container_script(&formatdoc! {"
             {COMMON_BASH_TRAP_FUNCTIONS}
+            # What the note-only TERM trap of the logging helpers sets when a SIGTERM arrives
             stackable_sigterm_received=1
             prepare_signal_handlers
             echo product-started"
