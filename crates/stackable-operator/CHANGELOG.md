@@ -11,8 +11,15 @@ All notable changes to this project will be documented in this file.
   `SecurityContextBuilder::with_stackable_defaults`. Vector, git-sync and
   `v2::builder::pod::container::new_container_builder` go through it. `ContainerBuilder::security_context`
   replaces it ([#1347]).
+- BREAKING: Use `aws-lc-rs` instead of `ring` as the rustls crypto provider. rustls deprecated
+  its `ring` provider in 0.23.48 because it has no post-quantum key exchange, and removed it in
+  [rustls/rustls#3499](https://github.com/rustls/rustls/pull/3499). Crates that use rustls
+  themselves must switch as well: drop the rustls `ring` feature and replace `rustls::crypto::ring`
+  with `rustls::crypto::aws_lc_rs`. With both providers enabled, rustls has no default provider and
+  creating the Kubernetes client panics ([#1353]).
 
 [#1347]: https://github.com/stackabletech/operator-rs/pull/1347
+[#1353]: https://github.com/stackabletech/operator-rs/pull/1353
 
 ## [0.123.0] - 2026-12-02
 
