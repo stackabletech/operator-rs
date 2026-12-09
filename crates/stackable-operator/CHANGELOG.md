@@ -8,16 +8,16 @@ All notable changes to this project will be documented in this file.
 
 - Add `v2::cluster_resources::list_deployed_cluster_resources`, which lists the deployed resources
   of a cluster from its metadata, so that the status can be computed from them if a reconciliation
-  failed ([#XXXX]).
+  failed ([#1354]).
 - Add `set_availability_if_empty` to the `StatefulSetConditionBuilder`,
   `DeploymentConditionBuilder` and `DaemonSetConditionBuilder`. With it, a cluster without
   workloads of that kind can be reported as `Available=False`, or as `Available=Unknown` if they
-  could not be determined ([#XXXX]).
+  could not be determined ([#1354]).
 - Add the `Synced` cluster condition and `status::condition::reconcile::ReconcileConditionBuilder`,
   which builds it for a successful, a failed or a paused reconciliation. For a failed one, the
-  reason and the message are the same as in the Kubernetes Event ([#XXXX]).
+  reason and the message are the same as in the Kubernetes Event ([#1354]).
 
-[#XXXX]: https://github.com/stackabletech/operator-rs/pull/XXXX
+[#1354]: https://github.com/stackabletech/operator-rs/pull/1354
 
 ## [0.123.0] - 2026-12-02
 
