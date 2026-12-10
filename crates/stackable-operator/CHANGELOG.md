@@ -9,10 +9,9 @@ All notable changes to this project will be documented in this file.
 - Add `v2::cluster_resources::list_deployed_cluster_resources`, which lists the deployed resources
   of a cluster from its metadata, so that the status can be computed from them if a reconciliation
   failed ([#1354]).
-- Add `set_availability_if_empty` to the `StatefulSetConditionBuilder`,
-  `DeploymentConditionBuilder` and `DaemonSetConditionBuilder`. With it, a cluster without
-  workloads of that kind can be reported as `Available=False`, or as `Available=Unknown` if they
-  could not be determined ([#1354]).
+- Add `set_availability_if_empty` to the `StatefulSetConditionBuilder`. With it, a cluster without
+  StatefulSets can be reported as `Available=False`, or as `Available=Unknown` if they could not
+  be determined ([#1354]).
 - Add `v2::cluster_status::update_status_after_error`, which patches the conditions in the status
   of a cluster after a failed reconciliation. It keeps the `Stopped` condition and also works for
   a cluster which could not be deserialized ([#1354]).
