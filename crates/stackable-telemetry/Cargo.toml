@@ -34,7 +34,6 @@ opentelemetry_sdk = { workspace = true, features = ["metrics", "testing"] }
 tokio.workspace = true
 tracing-opentelemetry.workspace = true
 rstest.workspace = true
-stackable-webhook = { path = "../stackable-webhook" }
 
 [lints]
 workspace = true
