@@ -4,6 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-10
+
+### Changed
+
+- BREAKING: Use `aws-lc-rs` instead of `ring` as the rustls crypto provider. rustls deprecated
+  its `ring` provider in 0.23.48 because it has no post-quantum key exchange, and removed it in
+  [rustls/rustls#3499](https://github.com/rustls/rustls/pull/3499). Crates that use rustls
+  themselves must switch as well: drop the rustls `ring` feature and replace `rustls::crypto::ring`
+  with `rustls::crypto::aws_lc_rs`. With both providers enabled, rustls has no default provider and
+  creating the Kubernetes client panics ([#1353]).
+
+### Fixed
+
+- BREAKING: Structs now respect the version-level `skip(from)` flag, e.g. `version(name = "v1alpha1", skip(from))`.
+  Previously, only enums respected it, so the `From` impls between the flagged and the next version
+  were still generated for structs, which conflicted with manual implementations. Likewise, enums now
+  respect the module-level `skip(from)` flag ([#1344]).
+
+[#1344]: https://github.com/stackabletech/operator-rs/pull/1344
+[#1353]: https://github.com/stackabletech/operator-rs/pull/1353
+
 ## [0.15.0] - 2026-12-02
 
 ### Added

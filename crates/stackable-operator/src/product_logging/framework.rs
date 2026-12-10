@@ -2,6 +2,7 @@
 
 use std::{cmp, fmt::Write, ops::Mul};
 
+use indoc::formatdoc;
 use snafu::{ResultExt, Snafu};
 
 use crate::{
@@ -120,21 +121,59 @@ pub fn calculate_log_volume_size_limit(max_log_files_size: &[MemoryQuantity]) ->
     log_volume_size_limit.into()
 }
 
+/// Runs the EXIT hooks of [`capture_shell_output`] and [`manage_vector_shutdown_file_command`].
+///
+/// A Bash script has only one EXIT trap, and setting a second one silently replaces the first. So
+/// both commands set this same function as the trap, and either can be used alone, or both
+/// together in any order. It first waits for the `tee` processes, so the log files are complete,
+/// and only then creates the Vector shutdown file, which makes Vector stop.
+///
+/// A hook only runs in the shell that registered it (`$BASHPID`). A subshell `( … )` inherits the
+/// variables and functions of its parent. Without this check, a command run in a subshell would
+/// set the trap there and run the parent's hooks when the subshell ends, for example stop Vector
+/// while the main script is still running.
+const RUN_EXIT_HOOKS_FUNCTION: &str = r#"stackable_run_exit_hooks() {
+    if [[ ${stackable_wait_for_tee_shell-} == "$BASHPID" ]]; then
+        stackable_wait_for_tee
+    fi
+    if [[ ${stackable_vector_shutdown_shell-} == "$BASHPID" ]]; then
+        stackable_create_vector_shutdown_file
+    fi
+}"#;
+
+/// Lets a command that is running when the Pod is deleted finish, instead of being killed.
+///
+/// The EXIT trap makes Bash end the script at once on SIGTERM, killing the running command. A TERM
+/// trap the script sets itself runs only after the running command has finished, so this one only
+/// notes the signal. [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS)
+/// explains the mechanism and what `prepare_signal_handlers` does with the note. A TERM trap the
+/// script set before is kept.
+const RECORD_SIGTERM: &str = r"stackable_record_sigterm() {
+    stackable_sigterm_received=1
+}
+[[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM";
+
 /// Waits for the `tee` processes in `stackable_tee_pids`, at most for five seconds.
 ///
-/// Redirecting to /dev/null closes the shell's ends of the pipes, so tee reads EOF once no child
-/// process has them open any more. A background process that outlives the script keeps them open
-/// forever, so the watchdog kills tee after a bounded time instead of letting the container hang.
-/// `set +e` keeps a failing `wait` or `kill` from replacing the exit code of the script under
-/// `set -e`.
-const WAIT_FOR_TEE_FUNCTION: &str = "\
-stackable_wait_for_tee() {
+/// A `tee` only finishes once every process that can write into its pipe has closed it, usually by
+/// exiting. Redirecting the script's stdout and stderr to /dev/null closes the script's end. A
+/// background process the script started and that is still running keeps its end open, and `tee`
+/// would wait for it forever, so a watchdog kills `tee` after five seconds.
+///
+/// Five seconds is generous on purpose. Without such a background process, `tee` finishes within
+/// milliseconds, but an init container can be slow or resource-constrained, and `tee` then needs a
+/// moment to write the last output. The bound only delays a Pod whose script left a background
+/// process running.
+///
+/// `set +e` stays in effect for the rest of the EXIT trap. The script is exiting anyway, and under
+/// `set -e` a failing `wait`, `kill` or Vector shutdown hook could replace the script's exit code.
+const WAIT_FOR_TEE_FUNCTION: &str = r#"stackable_wait_for_tee() {
     exec > /dev/null 2>&1
     set +e
-    { sleep 5; kill ${stackable_tee_pids[*]}; } &
-    wait ${stackable_tee_pids[*]}
+    { sleep 5; kill "${stackable_tee_pids[@]}"; } &
+    wait "${stackable_tee_pids[@]}"
     kill $!
-}";
+}"#;
 
 /// Create a Bash command which filters stdout and stderr according to the given log configuration
 /// and additionally stores the output in log files
@@ -143,21 +182,24 @@ stackable_wait_for_tee() {
 /// with them using `" && "` or a newline.
 ///
 /// When stdout or stderr go to the console and to a file at the same time, they are piped through
-/// `tee` processes running in the background. When Bash is PID 1 of the container and exits, the
-/// kernel kills these processes, possibly before they wrote the last output. To prevent this, the
-/// command sets an EXIT trap which waits for the `tee` processes, at most for five seconds, so a
-/// background process which still has stdout or stderr open delays the exit by that long. This
-/// has the following consequences for the caller:
+/// `tee` processes running in the background. Bash is PID 1 of the container, and when PID 1
+/// exits, the kernel kills every other process in the container, often before a `tee` has written
+/// the last output to its file. So the command sets an EXIT trap which waits for the `tee`
+/// processes, at most for five seconds. A background process that still writes to stdout or
+/// stderr delays the exit by that long. This has the following consequences for the caller:
 ///
-/// - The caller must not set its own EXIT trap, because it would replace this one. That includes
-///   the trap of [`manage_vector_shutdown_file_command`] and [`remove_vector_shutdown_file_command`].
-/// - With the EXIT trap, Bash handles SIGTERM even as PID 1 of the container. A SIGTERM that no
-///   TERM trap handles, for example one before `prepare_signal_handlers` of
-///   [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS), exits the script
-///   with status `143` at once instead of being ignored until the termination grace period
-///   expires. Commands still running at that point are killed with the container.
-/// - The shell variable `stackable_tee_pids` and the function `stackable_wait_for_tee` are
-///   reserved.
+/// - The caller must not set its own EXIT trap, because it would replace this one. The trap is
+///   shared with [`manage_vector_shutdown_file_command`] and [`remove_vector_shutdown_file_command`],
+///   so these can be combined with this command in any order.
+/// - Deleting the Pod does not kill a command that is still running: it finishes, and an init
+///   container then exits normally. In a main container, `prepare_signal_handlers` exits with
+///   status `143` instead of starting the product. The command installs a TERM trap for this
+///   unless the script has one.
+///   [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS) explains why it is
+///   needed.
+/// - The shell variables `stackable_tee_pids`, `stackable_wait_for_tee_shell` and
+///   `stackable_sigterm_received` and the functions `stackable_wait_for_tee`,
+///   `stackable_run_exit_hooks` and `stackable_record_sigterm` are reserved.
 /// - A caller that ends with `exec` replaces Bash, so the trap does not run. That is fine for a
 ///   long-running process, but a short-lived one can lose the end of its output.
 ///
@@ -196,7 +238,7 @@ stackable_wait_for_tee() {
 /// }
 /// args.push("echo Test".into());
 ///
-/// let init_container = ContainerBuilder::new("init")
+/// let init_container = ContainerBuilder::with_stackable_defaults("init")
 ///     .unwrap()
 ///     .command(vec!["bash".to_string(), "-c".to_string()])
 ///     .args(vec![args.join(" && ")])
@@ -269,7 +311,8 @@ pub fn capture_shell_output(
     }
 
     if uses_tee {
-        commands.push("trap stackable_wait_for_tee EXIT".into());
+        commands.push("stackable_wait_for_tee_shell=$BASHPID".into());
+        commands.push("trap stackable_run_exit_hooks EXIT".into());
     }
 
     if commands.is_empty() {
@@ -281,9 +324,12 @@ pub fn capture_shell_output(
     let commands = commands.join(" &&\n    ");
 
     if uses_tee {
-        // `-g`, because a caller can run this command inside a function, and the EXIT trap needs
-        // the array after that function has returned.
-        format!("{WAIT_FOR_TEE_FUNCTION}\ndeclare -gA stackable_tee_pids\n{commands}")
+        // The braces make the whole output one command, so a `&&` before or after it covers all
+        // of its lines. `declare -g` keeps the array global when a caller runs this command
+        // inside a function, because the EXIT trap still needs it after that function returned.
+        format!(
+            "{{\n{RUN_EXIT_HOOKS_FUNCTION}\n{WAIT_FOR_TEE_FUNCTION}\ndeclare -gA stackable_tee_pids\n{RECORD_SIGTERM}\n{commands}\n}}"
+        )
     } else {
         commands
     }
@@ -1444,7 +1490,7 @@ sinks:
 ///     .build();
 ///
 /// pod_builder.add_container(
-///     ContainerBuilder::new("application")
+///     ContainerBuilder::with_stackable_defaults("application")
 ///         .unwrap()
 ///         .image_from_product_image(&resolved_product_image)
 ///         .args(vec![format!(
@@ -1491,7 +1537,7 @@ pub fn vector_container(
         LogLevel::INFO
     };
 
-    Ok(ContainerBuilder::new("vector")
+    Ok(ContainerBuilder::with_stackable_defaults("vector")
         .context(CreateContainerSnafu)?
         .image_from_product_image(image)
         .command(vec![
@@ -1549,7 +1595,7 @@ kill $vector_pid
 ///     product_logging::framework::create_vector_shutdown_file_command(STACKABLE_LOG_DIR),
 /// ];
 ///
-/// let container = ContainerBuilder::new("init")
+/// let container = ContainerBuilder::with_stackable_defaults("init")
 ///     .unwrap()
 ///     .image("oci.stackable.tech/sdp/my-product:1.0.0-stackable1.0.0")
 ///     .command(vec!["bash".to_string(), "-c".to_string()])
@@ -1576,22 +1622,34 @@ touch {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE}"
 /// not changed by the trap. A trailing [`create_vector_shutdown_file_command`] is therefore not
 /// needed.
 ///
-/// With an `EXIT` trap, bash handles SIGTERM even as PID 1 of the container. A SIGTERM before
-/// `prepare_signal_handlers` of [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS)
-/// therefore exits the script with status `143` at once instead of being ignored until the
-/// termination grace period expires. Commands still running at that point, such as a database
-/// migration, are killed with the container.
+/// Deleting the Pod does not kill a command that is still running before
+/// `prepare_signal_handlers`, such as a database migration. The command finishes, and
+/// `prepare_signal_handlers` then exits with status `143` instead of starting the product. The
+/// command installs a TERM trap for this unless the script has one.
+/// [`COMMON_BASH_TRAP_FUNCTIONS`](crate::utils::COMMON_BASH_TRAP_FUNCTIONS) explains why it is
+/// needed.
 ///
 /// The command must be executed in the top-level shell of the script which owns the lifetime of
 /// the Vector container. In a subshell, the trap would fire when the subshell exits and shut down
 /// Vector too early. The script must not install another `EXIT` trap, because it would replace
-/// this one.
+/// this one. The trap is shared with [`capture_shell_output`], so both can be combined in one
+/// script in any order. The shell variables `stackable_vector_shutdown_shell` and
+/// `stackable_sigterm_received` and the functions `stackable_create_vector_shutdown_file`,
+/// `stackable_run_exit_hooks` and `stackable_record_sigterm` are reserved.
 pub fn manage_vector_shutdown_file_command(stackable_log_dir: &str) -> String {
-    format!(
-        "rm -f {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE} && \
-trap '{create_shutdown_file_command}' EXIT",
+    formatdoc! {"
+        {{
+        {RUN_EXIT_HOOKS_FUNCTION}
+        stackable_create_vector_shutdown_file() {{
+            {create_shutdown_file_command}
+        }}
+        {RECORD_SIGTERM}
+        rm -f {stackable_log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE} &&
+            stackable_vector_shutdown_shell=$BASHPID &&
+            trap stackable_run_exit_hooks EXIT
+        }}",
         create_shutdown_file_command = create_vector_shutdown_file_command(stackable_log_dir),
-    )
+    }
 }
 
 /// Alias of [`manage_vector_shutdown_file_command`], including its `EXIT` trap.
@@ -1756,37 +1814,67 @@ mod tests {
         LogLevel::INFO,
         LogLevel::INFO,
         indoc! {"
+            {
+            stackable_run_exit_hooks() {
+                if [[ ${stackable_wait_for_tee_shell-} == \"$BASHPID\" ]]; then
+                    stackable_wait_for_tee
+                fi
+                if [[ ${stackable_vector_shutdown_shell-} == \"$BASHPID\" ]]; then
+                    stackable_create_vector_shutdown_file
+                fi
+            }
             stackable_wait_for_tee() {
                 exec > /dev/null 2>&1
                 set +e
-                { sleep 5; kill ${stackable_tee_pids[*]}; } &
-                wait ${stackable_tee_pids[*]}
+                { sleep 5; kill \"${stackable_tee_pids[@]}\"; } &
+                wait \"${stackable_tee_pids[@]}\"
                 kill $!
             }
             declare -gA stackable_tee_pids
+            stackable_record_sigterm() {
+                stackable_sigterm_received=1
+            }
+            [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
             mkdir --parents /log/test &&
                 exec > >(tee /log/test/container.stdout.log) &&
                 stackable_tee_pids[/log/test/container.stdout.log]=$! &&
                 exec 2> >(tee /log/test/container.stderr.log >&2) &&
                 stackable_tee_pids[/log/test/container.stderr.log]=$! &&
-                trap stackable_wait_for_tee EXIT"}
+                stackable_wait_for_tee_shell=$BASHPID &&
+                trap stackable_run_exit_hooks EXIT
+            }"}
     )]
     #[case::console_and_file_only_for_errors(
         LogLevel::INFO,
         LogLevel::ERROR,
         indoc! {"
+            {
+            stackable_run_exit_hooks() {
+                if [[ ${stackable_wait_for_tee_shell-} == \"$BASHPID\" ]]; then
+                    stackable_wait_for_tee
+                fi
+                if [[ ${stackable_vector_shutdown_shell-} == \"$BASHPID\" ]]; then
+                    stackable_create_vector_shutdown_file
+                fi
+            }
             stackable_wait_for_tee() {
                 exec > /dev/null 2>&1
                 set +e
-                { sleep 5; kill ${stackable_tee_pids[*]}; } &
-                wait ${stackable_tee_pids[*]}
+                { sleep 5; kill \"${stackable_tee_pids[@]}\"; } &
+                wait \"${stackable_tee_pids[@]}\"
                 kill $!
             }
             declare -gA stackable_tee_pids
+            stackable_record_sigterm() {
+                stackable_sigterm_received=1
+            }
+            [[ -n $(trap -p TERM) ]] || trap stackable_record_sigterm TERM
             mkdir --parents /log/test &&
                 exec 2> >(tee /log/test/container.stderr.log >&2) &&
                 stackable_tee_pids[/log/test/container.stderr.log]=$! &&
-                trap stackable_wait_for_tee EXIT"}
+                stackable_wait_for_tee_shell=$BASHPID &&
+                trap stackable_run_exit_hooks EXIT
+            }"}
     )]
     #[case::file_only(
         LogLevel::NONE,
@@ -1910,6 +1998,290 @@ mod tests {
             first_line.contains("/test/container.stderr.log"),
             "first line of the stderr log: {first_line:?}"
         );
+    }
+
+    struct RunWithBothHooks {
+        status: std::process::ExitStatus,
+        duration: std::time::Duration,
+        log_dir: tempfile::TempDir,
+    }
+
+    impl RunWithBothHooks {
+        fn stdout_log_path(&self) -> std::path::PathBuf {
+            self.log_dir
+                .path()
+                .join("test")
+                .join("container.stdout.log")
+        }
+
+        fn stdout_log(&self) -> String {
+            std::fs::read_to_string(self.stdout_log_path()).unwrap_or_default()
+        }
+
+        fn shutdown_file_path(&self) -> std::path::PathBuf {
+            self.log_dir.path().join(VECTOR_LOG_DIR).join(SHUTDOWN_FILE)
+        }
+    }
+
+    /// Runs the script that `build_script` builds from the output capturing command, the Vector
+    /// shutdown file command and the log directory, like a product container does.
+    fn run_with_both_hooks(
+        build_script: impl FnOnce(&str, &str, &str) -> String,
+    ) -> RunWithBothHooks {
+        let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
+        let log_dir_path = log_dir
+            .path()
+            .to_str()
+            .expect("the temporary directory path is valid UTF-8")
+            .to_owned();
+        let capture = capture_shell_output(
+            &log_dir_path,
+            "test",
+            &shell_log_config(LogLevel::INFO, LogLevel::INFO),
+        );
+        let manage = manage_vector_shutdown_file_command(&log_dir_path);
+
+        let start = std::time::Instant::now();
+        let status = std::process::Command::new("bash")
+            .args([
+                "-euo",
+                "pipefail",
+                "-c",
+                &build_script(&capture, &manage, &log_dir_path),
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("bash can be started");
+
+        RunWithBothHooks {
+            status,
+            duration: start.elapsed(),
+            log_dir,
+        }
+    }
+
+    /// Both commands share one EXIT trap. Whichever comes second must not replace the first one's
+    /// hook: the log stays complete and the Vector shutdown file is still created.
+    #[rstest]
+    #[case::capture_first(true)]
+    #[case::vector_first(false)]
+    fn both_exit_hooks_run_in_any_order(#[case] capture_first: bool) {
+        let run = run_with_both_hooks(|capture, manage, _| {
+            let (first, second) = if capture_first {
+                (capture, manage)
+            } else {
+                (manage, capture)
+            };
+            format!("{first}\n{second}\necho output\nexit 3")
+        });
+
+        assert_eq!(Some(3), run.status.code());
+        assert_eq!("output\n", run.stdout_log());
+        assert!(run.shutdown_file_path().exists());
+    }
+
+    /// The shutdown file makes Vector stop, so it must only appear once the log files are
+    /// complete. A background process delays the last log line by a second, and the shutdown file
+    /// must still be written after it.
+    #[test]
+    fn vector_shutdown_file_is_created_after_the_output_is_captured() {
+        // The background process keeps the pipes to tee open for a second after the script ends.
+        let run = run_with_both_hooks(|capture, manage, _| {
+            format!("{manage}\n{capture}\n(sleep 1; echo late) &\necho output")
+        });
+
+        assert!(run.status.success());
+        assert_eq!("output\nlate\n", run.stdout_log());
+        let modified = |path: std::path::PathBuf| {
+            std::fs::metadata(path)
+                .and_then(|metadata| metadata.modified())
+                .expect("the file exists")
+        };
+        assert!(modified(run.shutdown_file_path()) >= modified(run.stdout_log_path()));
+    }
+
+    /// A subshell inherits the parent's hooks. When the subshell that ran the output capturing
+    /// ends, it must not create the Vector shutdown file, because the main script still runs.
+    #[test]
+    fn output_capturing_in_a_subshell_does_not_shut_down_vector() {
+        let run = run_with_both_hooks(|capture, manage, log_dir| {
+            formatdoc! {"
+                {manage}
+                (
+                {capture}
+                echo inner
+                )
+                [ -e {log_dir}/{VECTOR_LOG_DIR}/{SHUTDOWN_FILE} ] && echo early > {log_dir}/early
+                echo output"
+            }
+        });
+
+        assert!(run.status.success());
+        assert!(!run.log_dir.path().join("early").exists());
+        assert!(run.shutdown_file_path().exists());
+    }
+
+    /// A caller can run the output capturing inside a Bash function. Its state has to survive
+    /// the function, or the EXIT trap waits for the full five-second timeout instead of the `tee`
+    /// processes.
+    #[test]
+    fn both_exit_hooks_run_with_output_capturing_inside_a_function() {
+        let run = run_with_both_hooks(|capture, manage, _| {
+            format!("{manage}\nstart_capture() {{\n{capture}\n}}\nstart_capture\necho output")
+        });
+
+        assert!(run.status.success());
+        assert!(run.duration < std::time::Duration::from_secs(4));
+        assert_eq!("output\n", run.stdout_log());
+        assert!(run.shutdown_file_path().exists());
+    }
+
+    /// A caller can join the command to others with `&&`. When the command before it fails, all
+    /// of its lines must be skipped, not only the first one, or the trap calls a function that was
+    /// never defined.
+    #[rstest]
+    #[case::output_capturing(true)]
+    #[case::vector_shutdown(false)]
+    fn whole_command_is_skipped_when_chained_after_a_failure(#[case] output_capturing: bool) {
+        let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
+        let log_dir_path = log_dir
+            .path()
+            .to_str()
+            .expect("the temporary directory path is valid UTF-8");
+        let (command, created_path) = if output_capturing {
+            (
+                capture_shell_output(
+                    log_dir_path,
+                    "test",
+                    &shell_log_config(LogLevel::INFO, LogLevel::INFO),
+                ),
+                log_dir.path().join("test"),
+            )
+        } else {
+            (
+                manage_vector_shutdown_file_command(log_dir_path),
+                log_dir.path().join(VECTOR_LOG_DIR),
+            )
+        };
+
+        let output = std::process::Command::new("bash")
+            .args(["-c", &format!("false && {command}\necho after")])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("bash can be started");
+
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(Some(0), output.status.code(), "stderr: {stderr}");
+        assert_eq!("after\n", String::from_utf8_lossy(&output.stdout));
+        assert!(!stderr.contains("command not found"), "stderr: {stderr}");
+        assert!(!created_path.exists());
+    }
+
+    /// Sends SIGTERM to the script itself (`$$`) after 0.3 s, while `sleep 1` runs in the
+    /// foreground. In these tests Bash is not PID 1, so an unhandled SIGTERM ends it, just as the
+    /// EXIT trap's own handling ends it in a container. A script that survives the signal shows
+    /// that the note-only TERM trap handled it.
+    const SIGTERM_DURING_A_COMMAND: &str = "(sleep 0.3; kill -TERM $$) &\nsleep 1";
+
+    /// Deleting the Pod must not kill the running command: it finishes and the script exits 0.
+    /// Without the TERM trap that only notes the signal, the EXIT trap makes Bash exit with 143
+    /// in the middle of the command.
+    #[test]
+    fn sigterm_lets_the_running_command_finish_with_output_capturing() {
+        let run = run_captured(&[], |capture| {
+            format!("{capture}\n{SIGTERM_DURING_A_COMMAND}\necho done")
+        });
+
+        assert_eq!(Some(0), run.status.code());
+        assert_eq!("done\n", run.stdout_log);
+    }
+
+    /// The same for the Vector shutdown trap, which a script sets before its setup steps, such as
+    /// a database migration.
+    #[test]
+    fn sigterm_lets_the_running_command_finish_with_the_vector_shutdown_trap() {
+        let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
+        let log_dir_path = log_dir
+            .path()
+            .to_str()
+            .expect("the temporary directory path is valid UTF-8");
+
+        let (exit_code, stdout) = run_container_script(&format!(
+            "{manage}\n{SIGTERM_DURING_A_COMMAND}\necho done",
+            manage = manage_vector_shutdown_file_command(log_dir_path),
+        ));
+
+        assert_eq!(0, exit_code);
+        assert!(stdout.ends_with("done\n"));
+        assert!(
+            log_dir
+                .path()
+                .join(VECTOR_LOG_DIR)
+                .join(SHUTDOWN_FILE)
+                .exists()
+        );
+    }
+
+    /// A Pod deleted while a setup step runs: the step finishes, then `prepare_signal_handlers`
+    /// stops the script with 143 so the product never starts, and the EXIT trap still creates the
+    /// Vector shutdown file.
+    #[test]
+    fn sigterm_before_prepare_signal_handlers_keeps_the_product_from_starting() {
+        let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
+        let log_dir_path = log_dir
+            .path()
+            .to_str()
+            .expect("the temporary directory path is valid UTF-8");
+
+        let (exit_code, stdout) = run_container_script(&formatdoc! {"
+            {COMMON_BASH_TRAP_FUNCTIONS}
+            {manage}
+            {SIGTERM_DURING_A_COMMAND}
+            echo after-the-command
+            prepare_signal_handlers
+            echo product-started",
+            manage = manage_vector_shutdown_file_command(log_dir_path),
+        });
+
+        assert_eq!(143, exit_code);
+        assert!(stdout.contains("after-the-command\n"));
+        assert!(!stdout.contains("product-started"));
+        assert!(
+            log_dir
+                .path()
+                .join(VECTOR_LOG_DIR)
+                .join(SHUTDOWN_FILE)
+                .exists()
+        );
+    }
+
+    /// The note-only TERM trap is only a fallback. A script that set its own TERM trap keeps it.
+    #[test]
+    fn term_trap_set_before_the_commands_is_kept() {
+        let log_dir = tempfile::tempdir().expect("a temporary directory can be created");
+        let log_dir_path = log_dir
+            .path()
+            .to_str()
+            .expect("the temporary directory path is valid UTF-8");
+
+        let (exit_code, stdout) = run_container_script(&formatdoc! {"
+            trap 'echo own-trap' TERM
+            {manage}
+            {capture}
+            trap -p TERM",
+            manage = manage_vector_shutdown_file_command(log_dir_path),
+            capture = capture_shell_output(
+                log_dir_path,
+                "test",
+                &shell_log_config(LogLevel::INFO, LogLevel::INFO),
+            ),
+        });
+
+        assert_eq!(0, exit_code);
+        assert!(stdout.contains("trap -- 'echo own-trap' SIGTERM"));
+        assert!(!stdout.contains("stackable_record_sigterm"));
     }
 
     #[test]

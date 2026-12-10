@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+### Changed
+
+- BREAKING: Use `aws-lc-rs` instead of `ring` as the rustls crypto provider. rustls deprecated
+  its `ring` provider in 0.23.48 because it has no post-quantum key exchange, and removed it in
+  [rustls/rustls#3499](https://github.com/rustls/rustls/pull/3499). Crates that use rustls
+  themselves must switch as well: drop the rustls `ring` feature and replace `rustls::crypto::ring`
+  with `rustls::crypto::aws_lc_rs`. With both providers enabled, rustls has no default provider and
+  creating the Kubernetes client panics ([#1353]).
+
+[#1353]: https://github.com/stackabletech/operator-rs/pull/1353
+
 ## [0.2.1] - 2026-11-03
 
 Note: There are only dependency bumps in this release.

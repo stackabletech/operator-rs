@@ -143,7 +143,7 @@ impl Enum {
         ver_ctx: VersionContext<'_>,
         mod_gen_ctx: ModuleGenerationContext<'_>,
     ) -> Option<TokenStream> {
-        if ver_ctx.version.skip_from || self.common.options.skip_from {
+        if self.common.skip_from(ver_ctx, mod_gen_ctx) {
             return None;
         }
 
