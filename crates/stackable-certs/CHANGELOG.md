@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
 ### Changed
 
 - BREAKING: Use `aws-lc-rs` instead of `ring` as the rustls crypto provider. rustls deprecated

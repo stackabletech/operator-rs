@@ -4,8 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.124.0] - 2026-12-10
+
 ### Changed
 
+- BREAKING: Add the `--otel-metric-exporter-enabled` CLI argument (env: `OTEL_METRIC_EXPORTER_ENABLED`)
+  to `CommonOptions`, and so to `RunArguments`. The new public field on `TelemetryOptions`, which
+  `CommonOptions::telemetry` contains, breaks struct literals of `TelemetryOptions`. See the
+  [stackable-telemetry changelog](../stackable-telemetry/CHANGELOG.md) ([#1332]).
 - BREAKING: `ContainerBuilder::new` and `ContainerBuilder::default` are removed. Use
   `ContainerBuilder::with_stackable_defaults`, which sets the container `securityContext` to
   `SecurityContextBuilder::with_stackable_defaults`. Vector, git-sync and
@@ -28,6 +34,7 @@ All notable changes to this project will be documented in this file.
   in an init container or a database migration. The command finishes, and `prepare_signal_handlers`
   then exits with status `143` instead of starting the product ([#1345]).
 
+[#1332]: https://github.com/stackabletech/operator-rs/pull/1332
 [#1345]: https://github.com/stackabletech/operator-rs/pull/1345
 [#1347]: https://github.com/stackabletech/operator-rs/pull/1347
 [#1353]: https://github.com/stackabletech/operator-rs/pull/1353
@@ -40,10 +47,6 @@ All notable changes to this project will be documented in this file.
 - Add `product_logging::framework::manage_vector_shutdown_file_command`. It removes the Vector shutdown
   file and installs an `EXIT` trap which creates it again, so Vector also shuts down when `set -e` aborts
   the script. A trailing `create_vector_shutdown_file_command` is not needed ([#1265]).
-- BREAKING: Add the `--otel-metric-exporter-enabled` CLI argument (env: `OTEL_METRIC_EXPORTER_ENABLED`)
-  to `CommonOptions`, and so to `RunArguments`. The new public field on `TelemetryOptions`, which
-  `CommonOptions::telemetry` contains, breaks struct literals of `TelemetryOptions`. See the
-  [stackable-telemetry changelog](../stackable-telemetry/CHANGELOG.md) ([#1332]).
 
 ### Changed
 
@@ -95,7 +98,6 @@ All notable changes to this project will be documented in this file.
 
 [#1265]: https://github.com/stackabletech/operator-rs/pull/1265
 [#1326]: https://github.com/stackabletech/operator-rs/pull/1326
-[#1332]: https://github.com/stackabletech/operator-rs/pull/1332
 [#1336]: https://github.com/stackabletech/operator-rs/pull/1336
 [#1338]: https://github.com/stackabletech/operator-rs/pull/1338
 [#1339]: https://github.com/stackabletech/operator-rs/pull/1339
