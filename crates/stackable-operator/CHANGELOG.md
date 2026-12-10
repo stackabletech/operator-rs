@@ -18,6 +18,17 @@ All notable changes to this project will be documented in this file.
   with `rustls::crypto::aws_lc_rs`. With both providers enabled, rustls has no default provider and
   creating the Kubernetes client panics ([#1353]).
 
+### Fixed
+
+- `capture_shell_output` and `manage_vector_shutdown_file_command` (and its alias
+  `remove_vector_shutdown_file_command`) can be used in one script. Both set the same EXIT trap,
+  which first waits for the `tee` processes and then creates the Vector shutdown file ([#1345]).
+- Deleting a Pod no longer cuts off a command that is still running in a script using
+  `capture_shell_output` or `manage_vector_shutdown_file_command`, such as an HDFS NameNode format
+  in an init container or a database migration. The command finishes, and `prepare_signal_handlers`
+  then exits with status `143` instead of starting the product ([#1345]).
+
+[#1345]: https://github.com/stackabletech/operator-rs/pull/1345
 [#1347]: https://github.com/stackabletech/operator-rs/pull/1347
 [#1353]: https://github.com/stackabletech/operator-rs/pull/1353
 
