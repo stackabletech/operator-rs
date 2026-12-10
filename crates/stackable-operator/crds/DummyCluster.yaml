@@ -1945,7 +1945,7 @@ spec:
                       minimum: 1.0
                       type: integer
                     description: |-
-                      Select the image revision to use per SDP release, e.g. `26.7.0: 2` to use `26.7.0-r2`.
+                      Select the image revision to use per SDP release, e.g. `26.7.0: 2` to use `26.7.0-r00002`.
 
                       Only has an effect if `stackableVersionPolicy` is `Exact`. An SDP release without an entry
                       uses revision 1.
@@ -1996,7 +1996,7 @@ spec:
                       operator or a PR version, it will use the nightly `0.0.0-dev` image.
 
                       The `stackableVersionPolicy` field decides which tag is derived from this version, e.g.
-                      `26.7.0-r1`, `26.7.0` or `26.7`.
+                      `26.7.0-r00001`, `26.7.0` or `26.7`.
                     nullable: true
                     type: string
                   stackableVersionPolicy:
@@ -2004,16 +2004,17 @@ spec:
                     description: |-
                       Configure the Stackable version policy. Defaults to `Exact`.
 
-                      Stackable publishes every product image as an immutable revision (`-r1`, `-r2`, ...) of an
-                      SDP release, plus two floating tags. The policy picks one of them:
+                      Stackable publishes every product image as an immutable revision (`-r00001`, `-r00002`,
+                      ...) of an SDP release, plus two floating tags. The policy picks one of them:
 
-                      - `Exact` uses an immutable image revision of the SDP release, e.g. `26.7.0-r1`. Revision 1
-                        is used unless `exactRevisionSelector` selects another one for this SDP release.
+                      - `Exact` uses an immutable image revision of the SDP release, e.g. `26.7.0-r00001`.
+                        Revision 1 is used unless `exactRevisionSelector` selects another one for this SDP
+                        release.
                       - `LatestRevision` uses the floating tag of the SDP release, e.g. `26.7.0`. It always points
                         to the latest revision of that release.
-                      - `LatestSdpPatch` uses the floating tag of the SDP release line, e.g. `26.7`. It always
+                      - `LatestSDPPatch` uses the floating tag of the SDP release line, e.g. `26.7`. It always
                         points to the latest revision of the latest patch release in that line.
-                      - `LatestPatch` is a deprecated alias of `LatestSdpPatch`.
+                      - `LatestPatch` is a deprecated alias of `LatestSDPPatch`.
 
                       The SDP release is the `stackableVersion` field, or the operator version if it is not set.
                       Nightly and pull request builds (`0.0.0-dev`) have no revisions and always use the
@@ -2030,14 +2031,14 @@ spec:
                       ### Examples
 
                       - The `stackableVersion` field is not set and the operator version is `26.7.0`. `Exact`
-                        uses `26.7.0-r1`, `LatestRevision` uses `26.7.0` and `LatestSdpPatch` uses `26.7`.
-                      - The `stackableVersion` field is set to `26.3.0`. `Exact` uses `26.3.0-r1`,
-                        `LatestRevision` uses `26.3.0` and `LatestSdpPatch` uses `26.3`.
+                        uses `26.7.0-r00001`, `LatestRevision` uses `26.7.0` and `LatestSDPPatch` uses `26.7`.
+                      - The `stackableVersion` field is set to `26.3.0`. `Exact` uses `26.3.0-r00001`,
+                        `LatestRevision` uses `26.3.0` and `LatestSDPPatch` uses `26.3`.
                     enum:
                     - LatestPatch
                     - Exact
                     - LatestRevision
-                    - LatestSdpPatch
+                    - LatestSDPPatch
                     type: string
                 type: object
               secretClassVolume:

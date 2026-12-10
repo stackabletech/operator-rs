@@ -77,22 +77,23 @@ pub struct AutoProductImage {
     /// operator or a PR version, it will use the nightly `0.0.0-dev` image.
     ///
     /// The `stackableVersionPolicy` field decides which tag is derived from this version, e.g.
-    /// `26.7.0-r1`, `26.7.0` or `26.7`.
+    /// `26.7.0-r00001`, `26.7.0` or `26.7`.
     #[schemars(with = "Option::<String>")]
     stackable_version: Option<semver::Version>,
 
     /// Configure the Stackable version policy. Defaults to `Exact`.
     ///
-    /// Stackable publishes every product image as an immutable revision (`-r1`, `-r2`, ...) of an
-    /// SDP release, plus two floating tags. The policy picks one of them:
+    /// Stackable publishes every product image as an immutable revision (`-r00001`, `-r00002`,
+    /// ...) of an SDP release, plus two floating tags. The policy picks one of them:
     ///
-    /// - `Exact` uses an immutable image revision of the SDP release, e.g. `26.7.0-r1`. Revision 1
-    ///   is used unless `exactRevisionSelector` selects another one for this SDP release.
+    /// - `Exact` uses an immutable image revision of the SDP release, e.g. `26.7.0-r00001`.
+    ///   Revision 1 is used unless `exactRevisionSelector` selects another one for this SDP
+    ///   release.
     /// - `LatestRevision` uses the floating tag of the SDP release, e.g. `26.7.0`. It always points
     ///   to the latest revision of that release.
-    /// - `LatestSdpPatch` uses the floating tag of the SDP release line, e.g. `26.7`. It always
+    /// - `LatestSDPPatch` uses the floating tag of the SDP release line, e.g. `26.7`. It always
     ///   points to the latest revision of the latest patch release in that line.
-    /// - `LatestPatch` is a deprecated alias of `LatestSdpPatch`.
+    /// - `LatestPatch` is a deprecated alias of `LatestSDPPatch`.
     ///
     /// The SDP release is the `stackableVersion` field, or the operator version if it is not set.
     /// Nightly and pull request builds (`0.0.0-dev`) have no revisions and always use the
@@ -109,13 +110,13 @@ pub struct AutoProductImage {
     /// ### Examples
     ///
     /// - The `stackableVersion` field is not set and the operator version is `26.7.0`. `Exact`
-    ///   uses `26.7.0-r1`, `LatestRevision` uses `26.7.0` and `LatestSdpPatch` uses `26.7`.
-    /// - The `stackableVersion` field is set to `26.3.0`. `Exact` uses `26.3.0-r1`,
-    ///   `LatestRevision` uses `26.3.0` and `LatestSdpPatch` uses `26.3`.
+    ///   uses `26.7.0-r00001`, `LatestRevision` uses `26.7.0` and `LatestSDPPatch` uses `26.7`.
+    /// - The `stackableVersion` field is set to `26.3.0`. `Exact` uses `26.3.0-r00001`,
+    ///   `LatestRevision` uses `26.3.0` and `LatestSDPPatch` uses `26.3`.
     #[serde(default)]
     stackable_version_policy: StackableVersionPolicy,
 
-    /// Select the image revision to use per SDP release, e.g. `26.7.0: 2` to use `26.7.0-r2`.
+    /// Select the image revision to use per SDP release, e.g. `26.7.0: 2` to use `26.7.0-r00002`.
     ///
     /// Only has an effect if `stackableVersionPolicy` is `Exact`. An SDP release without an entry
     /// uses revision 1.
@@ -326,7 +327,9 @@ impl ProductImage {
                     _ if stackable_version.is_floating() => stackable_version.to_string(),
                     StackableVersionPolicy::Exact => {
                         let revision = selected_revision.map_or(1, |revision| revision.get());
-                        format!("{stackable_version}-r{revision}")
+                        // Padded, so that revision tags sort correctly, both alphabetically and
+                        // by semver.
+                        format!("{stackable_version}-r{revision:05}")
                     }
                     StackableVersionPolicy::LatestRevision => stackable_version.to_string(),
                     StackableVersionPolicy::LatestSdpPatch => stackable_version.floating(),
@@ -429,7 +432,7 @@ impl ProductImage {
 // explicitly. kube appends the variants to this list when it builds the CRD schema.
 #[schemars(extend("enum" = ["LatestPatch"]))]
 pub enum StackableVersionPolicy {
-    /// Uses an immutable image revision of the SDP release, e.g. `26.7.0-r1`.
+    /// Uses an immutable image revision of the SDP release, e.g. `26.7.0-r00001`.
     #[default]
     Exact,
 
@@ -441,7 +444,7 @@ pub enum StackableVersionPolicy {
     /// revision of its latest patch release.
     ///
     /// `LatestPatch` is a deprecated alias.
-    #[serde(alias = "LatestPatch")]
+    #[serde(rename = "LatestSDPPatch", alias = "LatestPatch")]
     LatestSdpPatch,
 }
 
@@ -474,8 +477,8 @@ mod tests {
         productVersion: 1.4.1
         ",
         ResolvedProductImage {
-            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r1".to_string(),
-            app_version_label_value: "1.4.1-stackable23.7.42-r1".parse().expect("static app version label is always valid"),
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r00001".to_string(),
+            app_version_label_value: "1.4.1-stackable23.7.42-r00001".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_string(),
             image_pull_policy: "IfNotPresent".to_string(),
             pull_secrets: None,
@@ -489,8 +492,8 @@ mod tests {
         productVersion: 1.4.1
         ",
         ResolvedProductImage {
-            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r1".to_string(),
-            app_version_label_value: "1.4.1-stackable23.7.42-r1".parse().expect("static app version label is always valid"),
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r00001".to_string(),
+            app_version_label_value: "1.4.1-stackable23.7.42-r00001".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_string(),
             image_pull_policy: "IfNotPresent".to_string(),
             pull_secrets: None,
@@ -535,8 +538,8 @@ mod tests {
         stackableVersion: 2.1.0
         ",
         ResolvedProductImage {
-            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable2.1.0-r1".to_string(),
-            app_version_label_value: "1.4.1-stackable2.1.0-r1".parse().expect("static app version label is always valid"),
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable2.1.0-r00001".to_string(),
+            app_version_label_value: "1.4.1-stackable2.1.0-r00001".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_string(),
             image_pull_policy: "IfNotPresent".to_string(),
             pull_secrets: None,
@@ -552,8 +555,8 @@ mod tests {
         repo: quay.io/stackable
         ",
         ResolvedProductImage {
-            image: "quay.io/stackable/superset:1.4.1-stackable2.1.0-r1".to_string(),
-            app_version_label_value: "1.4.1-stackable2.1.0-r1".parse().expect("static app version label is always valid"),
+            image: "quay.io/stackable/superset:1.4.1-stackable2.1.0-r00001".to_string(),
+            app_version_label_value: "1.4.1-stackable2.1.0-r00001".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_string(),
             image_pull_policy: "IfNotPresent".to_string(),
             pull_secrets: None,
@@ -569,8 +572,8 @@ mod tests {
         repo: quay.io/stackable/
         ",
         ResolvedProductImage {
-            image: "quay.io/stackable/superset:1.4.1-stackable2.1.0-r1".to_string(),
-            app_version_label_value: "1.4.1-stackable2.1.0-r1".parse().expect("static app version label is always valid"),
+            image: "quay.io/stackable/superset:1.4.1-stackable2.1.0-r00001".to_string(),
+            app_version_label_value: "1.4.1-stackable2.1.0-r00001".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_string(),
             image_pull_policy: "IfNotPresent".to_string(),
             pull_secrets: None,
@@ -582,7 +585,7 @@ mod tests {
         "23.7.42",
         r"
         productVersion: 1.4.1
-        stackableVersionPolicy: LatestSdpPatch
+        stackableVersionPolicy: LatestSDPPatch
         ",
         ResolvedProductImage {
             image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7".to_owned(),
@@ -599,7 +602,7 @@ mod tests {
         r"
         productVersion: 1.4.1
         stackableVersion: 2.1.0
-        stackableVersionPolicy: LatestSdpPatch
+        stackableVersionPolicy: LatestSDPPatch
         ",
         ResolvedProductImage {
             image: "oci.stackable.tech/sdp/superset:1.4.1-stackable2.1".to_owned(),
@@ -616,7 +619,7 @@ mod tests {
         r"
         productVersion: 1.4.1
         pullPolicy: IfNotPresent
-        stackableVersionPolicy: LatestSdpPatch
+        stackableVersionPolicy: LatestSDPPatch
         ",
         ResolvedProductImage {
             image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7".to_owned(),
@@ -683,11 +686,11 @@ mod tests {
         r"
         productVersion: 1.4.1
         exactRevisionSelector:
-          23.7.42: 2
+          23.7.42: 42
         ",
         ResolvedProductImage {
-            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r2".to_owned(),
-            app_version_label_value: "1.4.1-stackable23.7.42-r2".parse().expect("static app version label is always valid"),
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r00042".to_owned(),
+            app_version_label_value: "1.4.1-stackable23.7.42-r00042".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_owned(),
             image_pull_policy: "IfNotPresent".to_owned(),
             pull_secrets: None
@@ -704,8 +707,8 @@ mod tests {
           23.11.0: 3
         ",
         ResolvedProductImage {
-            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r1".to_owned(),
-            app_version_label_value: "1.4.1-stackable23.7.42-r1".parse().expect("static app version label is always valid"),
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r00001".to_owned(),
+            app_version_label_value: "1.4.1-stackable23.7.42-r00001".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_owned(),
             image_pull_policy: "IfNotPresent".to_owned(),
             pull_secrets: None
@@ -723,8 +726,8 @@ mod tests {
           23.7.42: 2
         ",
         ResolvedProductImage {
-            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable2.1.0-r3".to_owned(),
-            app_version_label_value: "1.4.1-stackable2.1.0-r3".parse().expect("static app version label is always valid"),
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable2.1.0-r00003".to_owned(),
+            app_version_label_value: "1.4.1-stackable2.1.0-r00003".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_owned(),
             image_pull_policy: "IfNotPresent".to_owned(),
             pull_secrets: None

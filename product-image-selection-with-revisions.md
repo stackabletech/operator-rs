@@ -14,22 +14,23 @@ Quick reminder: What [Lars wants](https://stackable-workspace.slack.com/archives
 spec:
   image:
     productVersion: 1.2.3
-    custom: oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r42
+    custom: oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r00042
 ```
 
 Cons:
 
 - This (potentially) brakes on SDP upgrade to 27.3.0, as the 27.3.0 operator pulls a 26.11.0 image
+- By using `r00001` over `r1` we keep the revision list (alphabetically and semver sortable)
 
 ### Proposal
 
 We ship 3 things: 1 immutable image (per revision) and 2 floating tags:
 
-| Kind                           | Tag                                                                           | Used by `upgradePolicy` |
-| ------------------------------ | ----------------------------------------------------------------------------- | ----------------------- |
-| Immutable image (per revision) | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r1`, `-r2`, `-r3`, ... | `Exact`                 |
-| SDP release floating tag       | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0`                       | `LatestRevision`        |
-| SDP release line floating tag  | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11`                         | `LatestSDPPatch`        |
+| Kind                           | Tag                                                                                       | Used by `upgradePolicy` |
+| ------------------------------ | ----------------------------------------------------------------------------------------- | ----------------------- |
+| Immutable image (per revision) | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r00001`, `-r00002`, `-r00003`, ... | `Exact`                 |
+| SDP release floating tag       | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0`                                   | `LatestRevision`        |
+| SDP release line floating tag  | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11`                                     | `LatestSDPPatch`        |
 
 => Users can pick what stability level vs. freshness they want. See the following CRD:
 
@@ -59,15 +60,15 @@ spec:
     # Uses default of upgradePolicy: Exact
 ```
 
-| Operator version | Image                                                      |
-| ---------------- | ---------------------------------------------------------- |
-| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r1` |
-| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.1-r1` |
-| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3.0-r1`  |
+| Operator version | Image                                                          |
+| ---------------- | -------------------------------------------------------------- |
+| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r00001` |
+| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.1-r00001` |
+| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3.0-r00001`  |
 
 #### Exact, but pull in a special revision
 
-Let's assume `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r2` fixes a critical CVE the customer cares about.
+Let's assume `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r00002` fixes a critical CVE the customer cares about.
 He expresses "for 26.11.0 I want to use the special revision 2".
 
 ```yaml
@@ -78,11 +79,11 @@ spec:
       26.11.0: 2
 ```
 
-| Operator version | Image                                                      |
-| ---------------- | ---------------------------------------------------------- |
-| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r2` |
-| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.1-r1` |
-| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3.0-r1`  |
+| Operator version | Image                                                          |
+| ---------------- | -------------------------------------------------------------- |
+| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r00002` |
+| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.1-r00001` |
+| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3.0-r00001`  |
 
 #### Automatically pull in new revisions
 
@@ -118,4 +119,4 @@ spec:
 
 1. Rename field `stackableVersionPolicy` to `upgradePolicy` (using CRD versioning). We might to skip this as it's not important enough to cause a breaking change across the platform.
 2. `LatestPatch` aliases to `LatestSDPPatch`
-3. Going forward, `Exact` setups will default to the `-r1` image (hardcoding is fine here). This is because if they would still use -stackable26.11.0 they would instead use a floating tag (and thus `LatestRevision`)
+3. Going forward, `Exact` setups will default to the `-r00001` image (hardcoding is fine here). This is because if they would still use -stackable26.11.0 they would instead use a floating tag (and thus `LatestRevision`)
