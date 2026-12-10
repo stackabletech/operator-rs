@@ -16,6 +16,7 @@ use crate::status::condition::{
 #[derive(Default)]
 pub struct StatefulSetConditionBuilder {
     stateful_sets: Vec<StatefulSet>,
+    availability_if_empty: ClusterConditionStatus,
 }
 
 impl ConditionBuilder for StatefulSetConditionBuilder {
@@ -25,12 +26,24 @@ impl ConditionBuilder for StatefulSetConditionBuilder {
 }
 
 impl StatefulSetConditionBuilder {
+    /// Sets the availability which is reported if no StatefulSets are added.
+    ///
+    /// Defaults to available, so that the builder can be combined with the builders of other
+    /// workloads.
+    pub fn set_availability_if_empty(&mut self, availability: ClusterConditionStatus) {
+        self.availability_if_empty = availability;
+    }
+
     pub fn add(&mut self, sts: StatefulSet) {
         self.stateful_sets.push(sts);
     }
 
     fn available(&self) -> ClusterCondition {
-        let mut available = ClusterConditionStatus::True;
+        let mut available = if self.stateful_sets.is_empty() {
+            self.availability_if_empty.clone()
+        } else {
+            ClusterConditionStatus::True
+        };
         let mut unavailable_resources = vec![];
         for sts in &self.stateful_sets {
             let current_status = Self::stateful_set_available(sts);
@@ -49,6 +62,9 @@ impl StatefulSetConditionBuilder {
         let message = match available {
             ClusterConditionStatus::True => {
                 "All StatefulSet have the requested amount of ready replicas.".to_string()
+            }
+            ClusterConditionStatus::False if self.stateful_sets.is_empty() => {
+                "No StatefulSet found.".to_string()
             }
             ClusterConditionStatus::False => {
                 format!("StatefulSet {unavailable_resources:?} missing ready replicas.")
@@ -93,6 +109,7 @@ impl StatefulSetConditionBuilder {
 #[cfg(test)]
 mod tests {
     use k8s_openapi::api::apps::v1::{StatefulSet, StatefulSetSpec, StatefulSetStatus};
+    use rstest::rstest;
 
     use crate::status::condition::{
         ClusterCondition, ClusterConditionStatus, ClusterConditionType, ConditionBuilder,
@@ -137,6 +154,50 @@ mod tests {
         assert_eq!(
             StatefulSetConditionBuilder::stateful_set_available(&sts),
             ClusterConditionStatus::False
+        );
+    }
+
+    #[rstest]
+    #[case::default(
+        None,
+        ClusterConditionStatus::True,
+        "All StatefulSet have the requested amount of ready replicas."
+    )]
+    #[case::not_available(
+        Some(ClusterConditionStatus::False),
+        ClusterConditionStatus::False,
+        "No StatefulSet found."
+    )]
+    #[case::unknown(
+        Some(ClusterConditionStatus::Unknown),
+        ClusterConditionStatus::Unknown,
+        "StatefulSet status cannot be determined."
+    )]
+    fn condition_without_stateful_sets(
+        #[case] availability_if_empty: Option<ClusterConditionStatus>,
+        #[case] expected_status: ClusterConditionStatus,
+        #[case] expected_message: &str,
+    ) {
+        let mut sts_condition_builder = StatefulSetConditionBuilder::default();
+        if let Some(availability) = availability_if_empty {
+            sts_condition_builder.set_availability_if_empty(availability);
+        }
+
+        let condition = sts_condition_builder.available();
+
+        assert_eq!(expected_status, condition.status);
+        assert_eq!(Some(expected_message), condition.message.as_deref());
+    }
+
+    #[test]
+    fn availability_if_empty_is_ignored_with_stateful_sets() {
+        let mut sts_condition_builder = StatefulSetConditionBuilder::default();
+        sts_condition_builder.set_availability_if_empty(ClusterConditionStatus::False);
+        sts_condition_builder.add(build_sts(3, 3));
+
+        assert_eq!(
+            ClusterConditionStatus::True,
+            sts_condition_builder.available().status
         );
     }
 
