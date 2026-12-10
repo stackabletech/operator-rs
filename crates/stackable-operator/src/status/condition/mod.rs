@@ -1,7 +1,6 @@
 pub mod daemonset;
 pub mod deployment;
 pub mod operations;
-pub mod reconcile;
 pub mod statefulset;
 
 use k8s_openapi::{apimachinery::pkg::apis::meta::v1::Time, jiff::Timestamp};
@@ -137,11 +136,6 @@ impl std::fmt::Display for ClusterCondition {
                 ClusterConditionStatus::False => "Running",
                 ClusterConditionStatus::Unknown => "Stopped status unknown",
             },
-            ClusterConditionType::Synced => match self.status {
-                ClusterConditionStatus::True => "Synced",
-                ClusterConditionStatus::False => "Not synced",
-                ClusterConditionStatus::Unknown => "Sync status unknown",
-            },
         };
 
         out.fmt(f)
@@ -151,7 +145,7 @@ impl std::fmt::Display for ClusterCondition {
 impl ClusterCondition {
     /// Returns if the [`ClusterCondition`] is considered to be in a good /
     /// healthy state.
-    pub fn is_good(&self) -> bool {
+    pub const fn is_good(&self) -> bool {
         match self.type_ {
             ClusterConditionType::Available => match self.status {
                 ClusterConditionStatus::False | ClusterConditionStatus::Unknown => false,
@@ -172,14 +166,6 @@ impl ClusterCondition {
             ClusterConditionType::Stopped => match self.status {
                 ClusterConditionStatus::True | ClusterConditionStatus::Unknown => false,
                 ClusterConditionStatus::False => true,
-            },
-            ClusterConditionType::Synced => match self.status {
-                // A requested pause is not a fault.
-                ClusterConditionStatus::False => {
-                    self.reason.as_deref() == Some(reconcile::RECONCILIATION_PAUSED_REASON)
-                }
-                ClusterConditionStatus::Unknown => false,
-                ClusterConditionStatus::True => true,
             },
         }
     }
@@ -249,10 +235,6 @@ pub enum ClusterConditionType {
     /// Stopped indicates that all the cluster replicas are scaled down to 0. All resources (e.g.
     /// ConfigMaps, Services etc.) are kept.
     Stopped,
-    /// Synced indicates that the last reconciliation applied the cluster spec. If it failed, the
-    /// reason is the category of the error and the message describes it. A cluster whose
-    /// reconciliation is paused is not synced either.
-    Synced,
 }
 
 // These are indices for the `ClusterConditionSet` conditions vector and should not be altered.
@@ -267,7 +249,6 @@ impl From<ClusterConditionType> for usize {
             ClusterConditionType::Progressing => 2,
             ClusterConditionType::ReconciliationPaused => 3,
             ClusterConditionType::Stopped => 4,
-            ClusterConditionType::Synced => 5,
         }
     }
 }

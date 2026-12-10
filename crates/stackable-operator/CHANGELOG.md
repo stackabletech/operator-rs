@@ -13,9 +13,9 @@ All notable changes to this project will be documented in this file.
   `DeploymentConditionBuilder` and `DaemonSetConditionBuilder`. With it, a cluster without
   workloads of that kind can be reported as `Available=False`, or as `Available=Unknown` if they
   could not be determined ([#1354]).
-- Add the `Synced` cluster condition and `status::condition::reconcile::ReconcileConditionBuilder`,
-  which builds it for a successful, a failed or a paused reconciliation. For a failed one, the
-  reason and the message are the same as in the Kubernetes Event ([#1354]).
+- Add `v2::cluster_status::update_status_after_error`, which patches the conditions in the status
+  of a cluster after a failed reconciliation. It keeps the `Stopped` condition and also works for
+  a cluster which could not be deserialized ([#1354]).
 
 [#1354]: https://github.com/stackabletech/operator-rs/pull/1354
 
