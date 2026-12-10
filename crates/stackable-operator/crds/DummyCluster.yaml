@@ -1939,6 +1939,21 @@ spec:
 
                       Specify the full container image name, e.g. `oci.example.tech/namespace/superset:1.4.1-my-tag`
                     type: string
+                  exactRevisionSelector:
+                    additionalProperties:
+                      format: uint32
+                      minimum: 1.0
+                      type: integer
+                    description: |-
+                      Select the image revision to use per SDP release, e.g. `26.7.0: 2` to use `26.7.0-r2`.
+
+                      Only has an effect if `stackableVersionPolicy` is `Exact`. An SDP release without an entry
+                      uses revision 1.
+
+                      Keys are full SDP releases, matched against `stackableVersion`, or the operator version if
+                      it is not set. Entries for other releases are ignored, so a pin stops applying once the SDP
+                      release changes, e.g. after an SDP upgrade.
+                    type: object
                   productVersion:
                     description: Version of the product, e.g. `1.4.1`.
                     type: string
@@ -1980,8 +1995,8 @@ spec:
                       If not specified, the operator will use its own version, e.g. `26.7.1`. When using a nightly
                       operator or a PR version, it will use the nightly `0.0.0-dev` image.
 
-                      If this is used in combination with `stackableVersionPolicy: LatestPatch`, the correct
-                      floating tag is computed automatically, e.g. `26.7.0` becomes `26.7` for the product image.
+                      The `stackableVersionPolicy` field decides which tag is derived from this version, e.g.
+                      `26.7.0-r1`, `26.7.0` or `26.7`.
                     nullable: true
                     type: string
                   stackableVersionPolicy:
@@ -1989,32 +2004,40 @@ spec:
                     description: |-
                       Configure the Stackable version policy. Defaults to `Exact`.
 
-                      Currently, two variants are supported:
+                      Stackable publishes every product image as an immutable revision (`-r1`, `-r2`, ...) of an
+                      SDP release, plus two floating tags. The policy picks one of them:
 
-                      - `Exact`, which uses the exact, fully-qualified, canonical version of a product image.
-                      - `LatestPatch`, referencing a floating tag which always points to the latest patch version
-                        in the current release line. The current release line is either automatically derived by
-                        the operator based on its own version, or can be overridden with `stackableVersion`.
+                      - `Exact` uses an immutable image revision of the SDP release, e.g. `26.7.0-r1`. Revision 1
+                        is used unless `exactRevisionSelector` selects another one for this SDP release.
+                      - `LatestRevision` uses the floating tag of the SDP release, e.g. `26.7.0`. It always points
+                        to the latest revision of that release.
+                      - `LatestSdpPatch` uses the floating tag of the SDP release line, e.g. `26.7`. It always
+                        points to the latest revision of the latest patch release in that line.
+                      - `LatestPatch` is a deprecated alias of `LatestSdpPatch`.
 
-                      A potential newer image is only pulled when Pods are rotated or their containers are
-                      restarted. Pods are NOT rotated and containers are NOT restarted automatically when a new
-                      image is available. This behaviour makes this a passive update mechanism, rather than an
-                      active one.
+                      The SDP release is the `stackableVersion` field, or the operator version if it is not set.
+                      Nightly and pull request builds (`0.0.0-dev`) have no revisions and always use the
+                      `0.0.0-dev` tag.
 
-                      It should be noted that when this field is set to `LatestPatch`, the operator automatically
-                      uses `Always` as the pull policy for product images. If set to `Exact`, `IfNotPresent` is
-                      used. Explicitly setting `pullPolicy` takes precedence.
+                      With a floating tag, a newer image is only pulled when Pods are rotated or their containers
+                      are restarted. Pods are NOT rotated and containers are NOT restarted automatically when a
+                      new image is available. This behaviour makes this a passive update mechanism, rather than
+                      an active one.
+
+                      For floating tags, the operator uses `Always` as the pull policy for product images. For
+                      `Exact`, `IfNotPresent` is used. Explicitly setting `pullPolicy` takes precedence.
 
                       ### Examples
 
-                      - The `stackableVersion` field is not set, the operator falls back to its own version, eg.
-                        26.7.0. If this field is set to `LatestPatch`, the `26.7` floating tag will be used for
-                        product images, else, `26.7.0` will be used.
-                      - The `stackableVersion` field is set to `26.3.0`. If this field is set to `LatestPatch`,
-                        the `26.3` floating tag will be used for product images, else, `26.3.0` will be used.
+                      - The `stackableVersion` field is not set and the operator version is `26.7.0`. `Exact`
+                        uses `26.7.0-r1`, `LatestRevision` uses `26.7.0` and `LatestSdpPatch` uses `26.7`.
+                      - The `stackableVersion` field is set to `26.3.0`. `Exact` uses `26.3.0-r1`,
+                        `LatestRevision` uses `26.3.0` and `LatestSdpPatch` uses `26.3`.
                     enum:
-                    - Exact
                     - LatestPatch
+                    - Exact
+                    - LatestRevision
+                    - LatestSdpPatch
                     type: string
                 type: object
               secretClassVolume:

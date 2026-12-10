@@ -1,3 +1,5 @@
+use std::{collections::BTreeMap, num::NonZeroU32};
+
 use dockerfile_parser::ImageRef;
 use k8s_openapi::api::core::v1::LocalObjectReference;
 use schemars::JsonSchema;
@@ -74,38 +76,56 @@ pub struct AutoProductImage {
     /// If not specified, the operator will use its own version, e.g. `26.7.1`. When using a nightly
     /// operator or a PR version, it will use the nightly `0.0.0-dev` image.
     ///
-    /// If this is used in combination with `stackableVersionPolicy: LatestPatch`, the correct
-    /// floating tag is computed automatically, e.g. `26.7.0` becomes `26.7` for the product image.
+    /// The `stackableVersionPolicy` field decides which tag is derived from this version, e.g.
+    /// `26.7.0-r1`, `26.7.0` or `26.7`.
     #[schemars(with = "Option::<String>")]
     stackable_version: Option<semver::Version>,
 
     /// Configure the Stackable version policy. Defaults to `Exact`.
     ///
-    /// Currently, two variants are supported:
+    /// Stackable publishes every product image as an immutable revision (`-r1`, `-r2`, ...) of an
+    /// SDP release, plus two floating tags. The policy picks one of them:
     ///
-    /// - `Exact`, which uses the exact, fully-qualified, canonical version of a product image.
-    /// - `LatestPatch`, referencing a floating tag which always points to the latest patch version
-    ///   in the current release line. The current release line is either automatically derived by
-    ///   the operator based on its own version, or can be overridden with `stackableVersion`.
+    /// - `Exact` uses an immutable image revision of the SDP release, e.g. `26.7.0-r1`. Revision 1
+    ///   is used unless `exactRevisionSelector` selects another one for this SDP release.
+    /// - `LatestRevision` uses the floating tag of the SDP release, e.g. `26.7.0`. It always points
+    ///   to the latest revision of that release.
+    /// - `LatestSdpPatch` uses the floating tag of the SDP release line, e.g. `26.7`. It always
+    ///   points to the latest revision of the latest patch release in that line.
+    /// - `LatestPatch` is a deprecated alias of `LatestSdpPatch`.
     ///
-    /// A potential newer image is only pulled when Pods are rotated or their containers are
-    /// restarted. Pods are NOT rotated and containers are NOT restarted automatically when a new
-    /// image is available. This behaviour makes this a passive update mechanism, rather than an
-    /// active one.
+    /// The SDP release is the `stackableVersion` field, or the operator version if it is not set.
+    /// Nightly and pull request builds (`0.0.0-dev`) have no revisions and always use the
+    /// `0.0.0-dev` tag.
     ///
-    /// It should be noted that when this field is set to `LatestPatch`, the operator automatically
-    /// uses `Always` as the pull policy for product images. If set to `Exact`, `IfNotPresent` is
-    /// used. Explicitly setting `pullPolicy` takes precedence.
+    /// With a floating tag, a newer image is only pulled when Pods are rotated or their containers
+    /// are restarted. Pods are NOT rotated and containers are NOT restarted automatically when a
+    /// new image is available. This behaviour makes this a passive update mechanism, rather than
+    /// an active one.
+    ///
+    /// For floating tags, the operator uses `Always` as the pull policy for product images. For
+    /// `Exact`, `IfNotPresent` is used. Explicitly setting `pullPolicy` takes precedence.
     ///
     /// ### Examples
     ///
-    /// - The `stackableVersion` field is not set, the operator falls back to its own version, eg.
-    ///   26.7.0. If this field is set to `LatestPatch`, the `26.7` floating tag will be used for
-    ///   product images, else, `26.7.0` will be used.
-    /// - The `stackableVersion` field is set to `26.3.0`. If this field is set to `LatestPatch`,
-    ///   the `26.3` floating tag will be used for product images, else, `26.3.0` will be used.
+    /// - The `stackableVersion` field is not set and the operator version is `26.7.0`. `Exact`
+    ///   uses `26.7.0-r1`, `LatestRevision` uses `26.7.0` and `LatestSdpPatch` uses `26.7`.
+    /// - The `stackableVersion` field is set to `26.3.0`. `Exact` uses `26.3.0-r1`,
+    ///   `LatestRevision` uses `26.3.0` and `LatestSdpPatch` uses `26.3`.
     #[serde(default)]
     stackable_version_policy: StackableVersionPolicy,
+
+    /// Select the image revision to use per SDP release, e.g. `26.7.0: 2` to use `26.7.0-r2`.
+    ///
+    /// Only has an effect if `stackableVersionPolicy` is `Exact`. An SDP release without an entry
+    /// uses revision 1.
+    ///
+    /// Keys are full SDP releases, matched against `stackableVersion`, or the operator version if
+    /// it is not set. Entries for other releases are ignored, so a pin stops applying once the SDP
+    /// release changes, e.g. after an SDP upgrade.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[schemars(with = "BTreeMap::<String, NonZeroU32>")]
+    exact_revision_selector: BTreeMap<semver::Version, NonZeroU32>,
 
     /// The repository on the container image registry where the container image is located, e.g.
     /// `oci.example.com/namespace`.
@@ -138,8 +158,8 @@ pub struct ResolvedProductImage {
 /// Our product image selection chooses the policy automatically based on two factors:
 ///
 /// - If the image pull policy is explicitly set by the user
-/// - If the used Stackable version is considered floating/the user opted for
-///   [`StackableVersionPolicy::LatestPatch`].
+/// - If the used Stackable version is considered floating/the user opted for a
+///   [`StackableVersionPolicy`] which uses a floating tag.
 ///
 /// See [`AutoProductImage`]'s `stackable_version_policy` field for more details.
 ///
@@ -252,6 +272,7 @@ impl ProductImage {
                 stackable_version,
                 product_version,
                 stackable_version_policy,
+                exact_revision_selector,
                 repo,
             }) => {
                 let image_repository = repo
@@ -285,12 +306,30 @@ impl ProductImage {
 
                 // Determine if the selected stackable version is considered floating once.
                 is_floating_tag =
-                    stackable_version.is_floating() || stackable_version_policy.is_latest_patch();
+                    stackable_version.is_floating() || !stackable_version_policy.is_exact();
 
-                let stackable_version = if stackable_version_policy.is_latest_patch() {
-                    stackable_version.floating()
-                } else {
-                    stackable_version.to_string()
+                let selected_revision = exact_revision_selector.get(stackable_version);
+                if let Some(revision) = selected_revision
+                    && !stackable_version_policy.is_exact()
+                {
+                    tracing::warn!(
+                        %stackable_version,
+                        revision = revision.get(),
+                        ?stackable_version_policy,
+                        "exactRevisionSelector selects a revision for this SDP release, but it is \
+                        ignored because stackableVersionPolicy is not \"Exact\""
+                    );
+                }
+
+                let stackable_version = match stackable_version_policy {
+                    // Nightly and PR builds have no revisions.
+                    _ if stackable_version.is_floating() => stackable_version.to_string(),
+                    StackableVersionPolicy::Exact => {
+                        let revision = selected_revision.map_or(1, |revision| revision.get());
+                        format!("{stackable_version}-r{revision}")
+                    }
+                    StackableVersionPolicy::LatestRevision => stackable_version.to_string(),
+                    StackableVersionPolicy::LatestSdpPatch => stackable_version.floating(),
                 };
 
                 // Trim leading and trailing whitespace and also trim the start to ensure no double
@@ -386,13 +425,24 @@ impl ProductImage {
 // - Flux' image policy: https://fluxcd.io/flux/components/image/imagepolicies/
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "PascalCase")]
+// schemars ignores `#[serde(alias)]`, so the deprecated `LatestPatch` alias is added to the schema
+// explicitly. kube appends the variants to this list when it builds the CRD schema.
+#[schemars(extend("enum" = ["LatestPatch"]))]
 pub enum StackableVersionPolicy {
-    /// Uses the exact, fully-qualified, canonical version of a product image.
+    /// Uses an immutable image revision of the SDP release, e.g. `26.7.0-r1`.
     #[default]
     Exact,
 
-    /// Uses the latest patch-level version of a product image.
-    LatestPatch,
+    /// Uses the floating tag of the SDP release, e.g. `26.7.0`, which points to its latest
+    /// revision.
+    LatestRevision,
+
+    /// Uses the floating tag of the SDP release line, e.g. `26.7`, which points to the latest
+    /// revision of its latest patch release.
+    ///
+    /// `LatestPatch` is a deprecated alias.
+    #[serde(alias = "LatestPatch")]
+    LatestSdpPatch,
 }
 
 impl StackableVersionPolicy {
@@ -400,8 +450,12 @@ impl StackableVersionPolicy {
         *self == Self::Exact
     }
 
-    pub fn is_latest_patch(&self) -> bool {
-        *self == Self::LatestPatch
+    pub fn is_latest_revision(&self) -> bool {
+        *self == Self::LatestRevision
+    }
+
+    pub fn is_latest_sdp_patch(&self) -> bool {
+        *self == Self::LatestSdpPatch
     }
 }
 
@@ -420,8 +474,8 @@ mod tests {
         productVersion: 1.4.1
         ",
         ResolvedProductImage {
-            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42".to_string(),
-            app_version_label_value: "1.4.1-stackable23.7.42".parse().expect("static app version label is always valid"),
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r1".to_string(),
+            app_version_label_value: "1.4.1-stackable23.7.42-r1".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_string(),
             image_pull_policy: "IfNotPresent".to_string(),
             pull_secrets: None,
@@ -435,8 +489,8 @@ mod tests {
         productVersion: 1.4.1
         ",
         ResolvedProductImage {
-            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42".to_string(),
-            app_version_label_value: "1.4.1-stackable23.7.42".parse().expect("static app version label is always valid"),
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r1".to_string(),
+            app_version_label_value: "1.4.1-stackable23.7.42-r1".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_string(),
             image_pull_policy: "IfNotPresent".to_string(),
             pull_secrets: None,
@@ -481,8 +535,8 @@ mod tests {
         stackableVersion: 2.1.0
         ",
         ResolvedProductImage {
-            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable2.1.0".to_string(),
-            app_version_label_value: "1.4.1-stackable2.1.0".parse().expect("static app version label is always valid"),
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable2.1.0-r1".to_string(),
+            app_version_label_value: "1.4.1-stackable2.1.0-r1".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_string(),
             image_pull_policy: "IfNotPresent".to_string(),
             pull_secrets: None,
@@ -498,8 +552,8 @@ mod tests {
         repo: quay.io/stackable
         ",
         ResolvedProductImage {
-            image: "quay.io/stackable/superset:1.4.1-stackable2.1.0".to_string(),
-            app_version_label_value: "1.4.1-stackable2.1.0".parse().expect("static app version label is always valid"),
+            image: "quay.io/stackable/superset:1.4.1-stackable2.1.0-r1".to_string(),
+            app_version_label_value: "1.4.1-stackable2.1.0-r1".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_string(),
             image_pull_policy: "IfNotPresent".to_string(),
             pull_secrets: None,
@@ -515,20 +569,20 @@ mod tests {
         repo: quay.io/stackable/
         ",
         ResolvedProductImage {
-            image: "quay.io/stackable/superset:1.4.1-stackable2.1.0".to_string(),
-            app_version_label_value: "1.4.1-stackable2.1.0".parse().expect("static app version label is always valid"),
+            image: "quay.io/stackable/superset:1.4.1-stackable2.1.0-r1".to_string(),
+            app_version_label_value: "1.4.1-stackable2.1.0-r1".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_string(),
             image_pull_policy: "IfNotPresent".to_string(),
             pull_secrets: None,
         }
     )]
-    #[case::auto_with_stackable_version_policy_latest_patch(
+    #[case::auto_with_stackable_version_policy_latest_sdp_patch(
         "superset",
         "oci.stackable.tech/sdp",
         "23.7.42",
         r"
         productVersion: 1.4.1
-        stackableVersionPolicy: LatestPatch
+        stackableVersionPolicy: LatestSdpPatch
         ",
         ResolvedProductImage {
             image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7".to_owned(),
@@ -538,14 +592,14 @@ mod tests {
             pull_secrets: None
         }
     )]
-    #[case::auto_with_stackable_version_policy_latest_patch_and_stackable_version(
+    #[case::auto_with_stackable_version_policy_latest_sdp_patch_and_stackable_version(
         "superset",
         "oci.stackable.tech/sdp",
         "23.7.42",
         r"
         productVersion: 1.4.1
         stackableVersion: 2.1.0
-        stackableVersionPolicy: LatestPatch
+        stackableVersionPolicy: LatestSdpPatch
         ",
         ResolvedProductImage {
             image: "oci.stackable.tech/sdp/superset:1.4.1-stackable2.1".to_owned(),
@@ -555,20 +609,141 @@ mod tests {
             pull_secrets: None
         }
     )]
-    #[case::auto_with_stackable_version_policy_latest_patch_and_pull_policy(
+    #[case::auto_with_stackable_version_policy_latest_sdp_patch_and_pull_policy(
         "superset",
         "oci.stackable.tech/sdp",
         "23.7.42",
         r"
         productVersion: 1.4.1
         pullPolicy: IfNotPresent
-        stackableVersionPolicy: LatestPatch
+        stackableVersionPolicy: LatestSdpPatch
         ",
         ResolvedProductImage {
             image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7".to_owned(),
             app_version_label_value: "1.4.1-stackable23.7".parse().expect("static app version label is always valid"),
             product_version: "1.4.1".to_owned(),
             image_pull_policy: "IfNotPresent".to_owned(),
+            pull_secrets: None
+        }
+    )]
+    #[case::auto_with_stackable_version_policy_deprecated_latest_patch(
+        "superset",
+        "oci.stackable.tech/sdp",
+        "23.7.42",
+        r"
+        productVersion: 1.4.1
+        stackableVersionPolicy: LatestPatch
+        ",
+        ResolvedProductImage {
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7".to_owned(),
+            app_version_label_value: "1.4.1-stackable23.7".parse().expect("static app version label is always valid"),
+            product_version: "1.4.1".to_owned(),
+            image_pull_policy: "Always".to_owned(),
+            pull_secrets: None
+        }
+    )]
+    #[case::auto_with_stackable_version_policy_latest_revision(
+        "superset",
+        "oci.stackable.tech/sdp",
+        "23.7.42",
+        r"
+        productVersion: 1.4.1
+        stackableVersionPolicy: LatestRevision
+        ",
+        ResolvedProductImage {
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42".to_owned(),
+            app_version_label_value: "1.4.1-stackable23.7.42".parse().expect("static app version label is always valid"),
+            product_version: "1.4.1".to_owned(),
+            image_pull_policy: "Always".to_owned(),
+            pull_secrets: None
+        }
+    )]
+    #[case::auto_with_stackable_version_policy_latest_revision_ignores_revision_selector(
+        "superset",
+        "oci.stackable.tech/sdp",
+        "23.7.42",
+        r"
+        productVersion: 1.4.1
+        stackableVersionPolicy: LatestRevision
+        exactRevisionSelector:
+          23.7.42: 2
+        ",
+        ResolvedProductImage {
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42".to_owned(),
+            app_version_label_value: "1.4.1-stackable23.7.42".parse().expect("static app version label is always valid"),
+            product_version: "1.4.1".to_owned(),
+            image_pull_policy: "Always".to_owned(),
+            pull_secrets: None
+        }
+    )]
+    #[case::auto_exact_with_selected_revision(
+        "superset",
+        "oci.stackable.tech/sdp",
+        "23.7.42",
+        r"
+        productVersion: 1.4.1
+        exactRevisionSelector:
+          23.7.42: 2
+        ",
+        ResolvedProductImage {
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r2".to_owned(),
+            app_version_label_value: "1.4.1-stackable23.7.42-r2".parse().expect("static app version label is always valid"),
+            product_version: "1.4.1".to_owned(),
+            image_pull_policy: "IfNotPresent".to_owned(),
+            pull_secrets: None
+        }
+    )]
+    #[case::auto_exact_with_revision_selected_for_other_releases(
+        "superset",
+        "oci.stackable.tech/sdp",
+        "23.7.42",
+        r"
+        productVersion: 1.4.1
+        exactRevisionSelector:
+          23.7.41: 2
+          23.11.0: 3
+        ",
+        ResolvedProductImage {
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable23.7.42-r1".to_owned(),
+            app_version_label_value: "1.4.1-stackable23.7.42-r1".parse().expect("static app version label is always valid"),
+            product_version: "1.4.1".to_owned(),
+            image_pull_policy: "IfNotPresent".to_owned(),
+            pull_secrets: None
+        }
+    )]
+    #[case::auto_exact_with_revision_selected_for_stackable_version(
+        "superset",
+        "oci.stackable.tech/sdp",
+        "23.7.42",
+        r"
+        productVersion: 1.4.1
+        stackableVersion: 2.1.0
+        exactRevisionSelector:
+          2.1.0: 3
+          23.7.42: 2
+        ",
+        ResolvedProductImage {
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable2.1.0-r3".to_owned(),
+            app_version_label_value: "1.4.1-stackable2.1.0-r3".parse().expect("static app version label is always valid"),
+            product_version: "1.4.1".to_owned(),
+            image_pull_policy: "IfNotPresent".to_owned(),
+            pull_secrets: None
+        }
+    )]
+    #[case::auto_exact_nightly_has_no_revisions(
+        "superset",
+        "oci.stackable.tech/sdp",
+        "0.0.0-dev",
+        r"
+        productVersion: 1.4.1
+        exactRevisionSelector:
+          0.0.0-dev: 2
+        ",
+        ResolvedProductImage {
+            image: "oci.stackable.tech/sdp/superset:1.4.1-stackable0.0.0-dev".to_owned(),
+            app_version_label_value: "1.4.1-stackable0.0.0-dev".parse().expect("static app version label is always valid"),
+            product_version: "1.4.1".to_owned(),
+            image_pull_policy: "Always".to_owned(),
             pull_secrets: None
         }
     )]
@@ -788,6 +963,23 @@ mod tests {
     #[case::empty(
         "{}",
         "data did not match any variant of untagged enum ProductImageSelection"
+    )]
+    // Kubernetes passes map keys as strings, hence the quotes.
+    #[case::revision_selector_with_incomplete_release(
+        r#"
+        productVersion: 1.4.1
+        exactRevisionSelector:
+          "23.7": 2
+        "#,
+        "data did not match any variant of untagged enum ProductImageSelection at line 2 column 9"
+    )]
+    #[case::revision_selector_with_revision_zero(
+        r"
+        productVersion: 1.4.1
+        exactRevisionSelector:
+          23.7.42: 0
+        ",
+        "data did not match any variant of untagged enum ProductImageSelection at line 2 column 9"
     )]
     fn resolved_image_fail(#[case] input: String, #[case] expected: String) {
         let err = yaml_serde::from_str::<ProductImage>(&input).expect_err("Must be error");
