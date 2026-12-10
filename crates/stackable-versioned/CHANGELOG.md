@@ -15,6 +15,14 @@ All notable changes to this project will be documented in this file.
   with `rustls::crypto::aws_lc_rs`. With both providers enabled, rustls has no default provider and
   creating the Kubernetes client panics ([#1353]).
 
+### Fixed
+
+- BREAKING: Structs now respect the version-level `skip(from)` flag, e.g. `version(name = "v1alpha1", skip(from))`.
+  Previously, only enums respected it, so the `From` impls between the flagged and the next version
+  were still generated for structs, which conflicted with manual implementations. Likewise, enums now
+  respect the module-level `skip(from)` flag ([#1344]).
+
+[#1344]: https://github.com/stackabletech/operator-rs/pull/1344
 [#1353]: https://github.com/stackabletech/operator-rs/pull/1353
 
 ## [0.15.0] - 2026-12-02
@@ -37,15 +45,10 @@ All notable changes to this project will be documented in this file.
   strings ([#1326]).
 - The generated tracking status now respects the `schemars` and `serde` crate overrides. Previously,
   it failed to compile if these crates were not direct dependencies ([#1326]).
-- BREAKING: Structs now respect the version-level `skip(from)` flag, e.g. `version(name = "v1alpha1", skip(from))`.
-  Previously, only enums respected it, so the `From` impls between the flagged and the next version
-  were still generated for structs, which conflicted with manual implementations. Likewise, enums now
-  respect the module-level `skip(from)` flag ([#1344]).
 
 [#1324]: https://github.com/stackabletech/operator-rs/pull/1324
 [#1325]: https://github.com/stackabletech/operator-rs/pull/1325
 [#1326]: https://github.com/stackabletech/operator-rs/pull/1326
-[#1344]: https://github.com/stackabletech/operator-rs/pull/1344
 
 ## [0.14.0] - 2026-11-03
 
