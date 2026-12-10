@@ -3874,7 +3874,7 @@ dependencies = [
 
 [[package]]
 name = "stackable-certs"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "const-oid",
  "ecdsa",
@@ -3897,7 +3897,7 @@ dependencies = [
 
 [[package]]
 name = "stackable-operator"
-version = "0.123.0"
+version = "0.124.0"
 dependencies = [
  "base16ct",
  "base64 0.23.1",
@@ -3959,7 +3959,7 @@ dependencies = [
 
 [[package]]
 name = "stackable-shared"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "jiff 1.1.0",
  "k8s-openapi",
@@ -3976,7 +3976,7 @@ dependencies = [
 
 [[package]]
 name = "stackable-telemetry"
-version = "0.6.6"
+version = "0.7.0"
 dependencies = [
  "axum",
  "clap",
@@ -4002,7 +4002,7 @@ dependencies = [
 
 [[package]]
 name = "stackable-versioned"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "insta",
  "k8s-openapi",
@@ -4016,7 +4016,7 @@ dependencies = [
 
 [[package]]
 name = "stackable-versioned-macros"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "convert_case",
  "darling 0.24.1",
@@ -4044,7 +4044,7 @@ dependencies = [
 
 [[package]]
 name = "stackable-webhook"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "arc-swap",
  "async-trait",

@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.124.0] - 2026-12-10
+
 ### Changed
 
 - BREAKING: `ContainerBuilder::new` and `ContainerBuilder::default` are removed. Use
