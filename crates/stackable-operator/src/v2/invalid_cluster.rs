@@ -37,8 +37,8 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// The metadata and the status of a cluster of kind `K` whose spec could not be deserialized.
 ///
-/// It is a [`Resource`] of the same kind as `K`, so it can be used to list the deployed resources
-/// of the cluster and to patch its status.
+/// It is a [`Resource`] of the same kind as `K`, so it can be used to patch the status of the
+/// cluster.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(bound = "")]
 pub struct InvalidCluster<K> {
@@ -50,9 +50,8 @@ pub struct InvalidCluster<K> {
     kind: PhantomData<K>,
 }
 
-/// The part of the status which is the same for all clusters
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
+/// Only the conditions are read, because nothing else is patched after a failed reconciliation.
+#[derive(Clone, Debug, Deserialize)]
 struct InvalidClusterStatus {
     #[serde(default)]
     conditions: Vec<ClusterCondition>,

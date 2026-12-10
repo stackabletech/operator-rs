@@ -4,7 +4,6 @@ use std::fmt::Debug;
 
 use serde::de::DeserializeOwned;
 use snafu::{ResultExt, Snafu};
-use strum::{EnumDiscriminants, IntoStaticStr};
 
 use crate::{
     client::{Client, GetApi},
@@ -20,9 +19,9 @@ use crate::{
     v2::invalid_cluster::{self, InvalidCluster},
 };
 
-#[derive(Snafu, Debug, EnumDiscriminants)]
-#[strum_discriminants(derive(IntoStaticStr))]
-pub enum Error {
+/// Not public, because [`update_status_after_error`] only logs it.
+#[derive(Snafu, Debug)]
+enum Error {
     #[snafu(display("failed to get the invalid cluster"))]
     GetInvalidCluster { source: invalid_cluster::Error },
 
@@ -39,7 +38,9 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 /// Patches the conditions in the status of the cluster after a reconciliation failed.
 ///
 /// All other status fields keep their values. `observedGeneration` therefore stays at the
-/// generation which was last reconciled successfully. The error is not part of the status.
+/// generation which was last reconciled successfully.
+///
+/// The error is not part of the status. The controller publishes it as a Kubernetes Event.
 ///
 /// If `cluster` is an [`InvalidObject`], then the cluster spec is not available:
 /// `cluster_operation` is not called and the `ReconciliationPaused` condition keeps its value.
@@ -61,25 +62,27 @@ pub async fn update_status_after_error<K>(
         + HasStatusCondition
         + Resource<DynamicType = (), Scope = NamespaceResourceScope>,
 {
-    let result = match cluster {
-        Ok(cluster) => {
-            patch_status_after_error(
-                client,
-                cluster,
-                Some(cluster_operation(cluster)),
-                workload_condition_builders,
-            )
-            .await
-        }
-        Err(invalid_object) => match InvalidCluster::<K>::get(client, invalid_object).await {
+    let result = async {
+        match cluster {
             Ok(cluster) => {
+                patch_status_after_error(
+                    client,
+                    cluster,
+                    Some(cluster_operation(cluster)),
+                    workload_condition_builders,
+                )
+                .await
+            }
+            Err(invalid_object) => {
+                let cluster = InvalidCluster::<K>::get(client, invalid_object)
+                    .await
+                    .context(GetInvalidClusterSnafu)?;
                 patch_status_after_error(client, &cluster, None, workload_condition_builders).await
             }
-            Err(get_error) => Err(get_error).context(GetInvalidClusterSnafu),
-        },
+        }
     };
 
-    if let Err(status_error) = result {
+    if let Err(status_error) = result.await {
         tracing::warn!(
             error = &status_error as &dyn std::error::Error,
             "Failed to update the status after a failed reconciliation"
@@ -105,8 +108,9 @@ where
 
     // An unchanged status is not patched, so that the operator does not trigger its own watch.
     if cluster.conditions() != conditions {
+        // A JSON merge patch, so the status fields which are not contained keep their values.
         client
-            .merge_patch_status(cluster, &build_status_patch_after_error(&conditions))
+            .merge_patch_status(cluster, &serde_json::json!({ "conditions": conditions }))
             .await
             .context(PatchStatusSnafu { kind: T::kind(&()) })?;
     }
@@ -150,13 +154,6 @@ fn build_cluster_conditions_after_error(
             }
         })
         .collect()
-}
-
-/// A JSON merge patch, so the status fields which are not contained keep their values.
-fn build_status_patch_after_error(conditions: &[ClusterCondition]) -> serde_json::Value {
-    serde_json::json!({
-        "conditions": conditions,
-    })
 }
 
 #[cfg(test)]
@@ -329,20 +326,5 @@ mod tests {
         );
 
         assert_eq!(previous_conditions, conditions);
-    }
-
-    /// The patch is hand-written JSON. A status field set to `null` would be removed by the patch.
-    #[test]
-    fn status_patch_after_error_contains_only_the_conditions() {
-        let conditions = reconciled_conditions(&cluster_operation(false, false));
-
-        let patch = build_status_patch_after_error(&conditions);
-
-        assert_eq!(
-            serde_json::json!({
-                "conditions": conditions,
-            }),
-            patch
-        );
     }
 }

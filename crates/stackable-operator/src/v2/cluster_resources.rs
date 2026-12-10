@@ -22,14 +22,8 @@ use crate::{
 #[derive(Snafu, Debug, EnumDiscriminants)]
 #[strum_discriminants(derive(IntoStaticStr))]
 pub enum Error {
-    #[snafu(display("failed to get the cluster name"))]
-    GetClusterName { source: controller_utils::Error },
-
-    #[snafu(display("failed to get the cluster namespace"))]
-    GetClusterNamespace { source: controller_utils::Error },
-
-    #[snafu(display("failed to get the cluster UID"))]
-    GetClusterUid { source: controller_utils::Error },
+    #[snafu(display("failed to get the metadata of the cluster"))]
+    GetClusterMetadata { source: controller_utils::Error },
 
     #[snafu(display("failed to list the deployed cluster resources"))]
     ListClusterResources {
@@ -91,9 +85,9 @@ pub async fn list_deployed_cluster_resources<T: ClusterResource>(
     controller_name: &ControllerName,
     cluster: &impl Lookup,
 ) -> Result<Vec<T>> {
-    let cluster_name = get_cluster_name(cluster).context(GetClusterNameSnafu)?;
-    let cluster_namespace = get_namespace(cluster).context(GetClusterNamespaceSnafu)?;
-    let cluster_uid = get_uid(cluster).context(GetClusterUidSnafu)?;
+    let cluster_name = get_cluster_name(cluster).context(GetClusterMetadataSnafu)?;
+    let cluster_namespace = get_namespace(cluster).context(GetClusterMetadataSnafu)?;
+    let cluster_uid = get_uid(cluster).context(GetClusterMetadataSnafu)?;
 
     cluster_resources::list_deployed_cluster_resources(
         client,
