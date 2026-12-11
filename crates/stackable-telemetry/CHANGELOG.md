@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
 ### Added
 
 - BREAKING: Add support for exporting OpenTelemetry metrics via OTLP ([#1332]).
