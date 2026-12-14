@@ -12,8 +12,8 @@ Quick reminder: What [Lars wants](https://stackable-workspace.slack.com/archives
 
 We have 2 docker-images release branches (currently only one):
 
-* `26.11-backports`: Bugfixes and CVE fixes
-* `26.11-security-fixes`: Only CVE fixes
+* `26.11-backports`: Bugfixes and security fixes
+* `26.11-security-fixes`: Only security fixes
 
 We ship multiple things:
 
@@ -49,13 +49,13 @@ Pros:
 Pretty similar to what we already do:
 
 * For bugfixes: Backport into `26.11-backports`
-* For CVE fixe: Backport into `26.11-backports` and `26.11-security-fixes`
+* For security fixes: Backport into `26.11-backports` and `26.11-security-fixes`
 
 => backporting bot. We slap labels such as `backport/security-fix` or `backport/bugfix` on the PRs merged to main and a bot automatically tries to raise backport PRs for the last X SDP release lines.
 
 When a commit to a `26.11-{backports/security-fixes}` branch is pushed, a new backports/security-fixes image is build and pushed as a new revision as well as floating tag. Clever people need to limit CI to only build the affected images - specific NiFI version, all NiFi versions, all Java images or all images.
 
-=> If we have a CVE fix, there will *only* be a new `security-fixes` revision.
+=> If we have a CVE fix, there will *only* be a new `security-fixes` revision (no `backports` revision).
 
 ### Concrete examples
 
