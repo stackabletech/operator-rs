@@ -14,91 +14,128 @@ Quick reminder: What [Lars wants](https://stackable-workspace.slack.com/archives
 spec:
   image:
     productVersion: 1.2.3
-    custom: oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r00042
+    custom: oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-backports-r00042
 ```
 
 Cons:
 
-- This (potentially) brakes on SDP upgrade to 27.3.0, as the 27.3.0 operator pulls a 26.11.0 image
-- By using `r00001` over `r1` we keep the revision list (alphabetically and semver sortable)
+- This (potentially) brakes on SDP upgrade to 27.3.0, as the 27.3.0 operator pulls a 26.11 image
 
 ### Proposal
 
-We ship 3 things: 1 immutable image (per revision) and 2 floating tags:
+We have 2 docker-images release branches (currently only one):
 
-| Kind                           | Tag                                                                                       | Used by `upgradePolicy` |
-| ------------------------------ | ----------------------------------------------------------------------------------------- | ----------------------- |
-| Immutable image (per revision) | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r00001`, `-r00002`, `-r00003`, ... | `Exact`                 |
-| SDP release floating tag       | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0`                                   | `LatestRevision`        |
-| SDP release line floating tag  | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11`                                     | `LatestSDPPatch`        |
+* `26.11-backports`: Bugfixes and CVE fixes
+* `26.11-security-fixes`: Only CVE fixes
 
-=> Users can pick what stability level vs. freshness they want. See the following CRD:
+We ship multiple things:
+
+| Kind                           | Tag                                                                                                    | Used by `upgradeChannel` |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------ | ----------------------- |
+| Immutable backport image       | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-backports-r00001`, `-r00002`, `-r00003`, ...      | `ExactBackport`         |
+| Immutable security-fixes image | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-security-fixes-r00001`, `-r00002`, `-r00003`, ... | `ExactSecurityFix`      |
+| Backport floating tag          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-backports`                                        | `Backports`             |
+| Security fixes floating tag    | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-security-fixes`                                   | `SecurityFixes`         |
+
+=> Users can pick what stability level vs. freshness they want
+=> It's already hard enough to convince e.g. a bank to automatically systematically pull in updated images. I fear it#s even harder when they can contain bugfixes and stuff. So we also offer a "CVE only" fix channel.
+
+See the following CRD:
 
 ```yaml
 spec:
   image:
     productVersion: 1.2.3
-    upgradePolicy: Exact/LatestRevision/LatestSDPPatch
-    exactRevisionSelector: # Only has an effect for "Exact"
-      26.11.0: 42
+    upgradeChannel: ExactBackport/ExactSecurityFix/Backports/SecurityFixes # defaults to "ExactBackport"
+    exactRevisionSelector: # Only has an effect for "ExactBackport"
+      "26.11": 42
 ```
 
-The important part is to key the revision selector by the concrete release.
+The important part is to key the revision selector by the SDP release.
 
 Pros:
 
 - SDP upgrades "just works" (tm)
 
+### Development process changes
+
+Pretty similar to what we already do:
+
+* For bugfixes: Backport into `26.11-backports`
+* For CVE fixe: Backport into `26.11-backports` and `26.11-security-fixes`
+
+When a commit to a `26.11-XXX` branch is pushed, a new XXX image is build and pushed as a new revision as well as floating tag. Clever people need to limit CI to only build the affected images - specific NiFI version, all NiFi versions, all Java images or all images.
+
 ### Concrete examples
 
-#### Default setup (exact)
+#### Default setup (ExactBackport)
 
 ```yaml
 spec:
   image:
     productVersion: 1.2.3
-    # Uses default of upgradePolicy: Exact
 ```
 
-| Operator version | Image                                                          |
-| ---------------- | -------------------------------------------------------------- |
-| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r00001` |
-| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.1-r00001` |
-| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3.0-r00001`  |
+| Operator version | Image                                                                  |
+| ---------------- | ---------------------------------------------------------------------- |
+| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-backports-r00001` |
+| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-backports-r00001` |
+| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3-backports-r00001`  |
 
-#### Exact, but pull in a special revision
+#### Exact, but pull in a special bugfix/CVE fix
 
-Let's assume `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r00002` fixes a critical CVE the customer cares about.
-He expresses "for 26.11.0 I want to use the special revision 2".
+Let's assume `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-backports-r00002` fixes a critical bug or CVE the customer cares about.
+He expresses "for 26.11 I want to use the special backport revision 2".
 
 ```yaml
 spec:
   image:
     productVersion: 1.2.3
     exactRevisionSelector:
-      26.11.0: 2
+      "26.11": 2
 ```
 
-| Operator version | Image                                                          |
-| ---------------- | -------------------------------------------------------------- |
-| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0-r00002` |
-| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.1-r00001` |
-| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3.0-r00001`  |
+| Operator version | Image                                                                  |
+| ---------------- | ---------------------------------------------------------------------- |
+| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-backports-r00002` |
+| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-backports-r00002` |
+| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3-backports-r00001`  |
 
-#### Automatically pull in new revisions
+#### Exact, but pull in a special CVE fix
+
+Let's assume `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-security-fixes-r00042` fixes a critical CVE the customer cares about.
+He expresses "for 26.11 I want to use the special backport revision 2".
+He's also a bank and *only* wants CVE fixes, but no bug fixes.
 
 ```yaml
 spec:
   image:
     productVersion: 1.2.3
-    upgradePolicy: LatestRevision
+    upgradeChannel: ExactSecurityFix
+    exactRevisionSelector:
+      "26.11": 2
 ```
 
-| Operator version | Image                                                   |
-| ---------------- | ------------------------------------------------------- |
-| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.0` |
-| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11.1` |
-| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3.0`  |
+| Operator version | Image                                                                       |
+| ---------------- | --------------------------------------------------------------------------- |
+| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-security-fixes-r00002` |
+| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-security-fixes-r00002` |
+| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3-security-fixes-r00001`  |
+
+#### Automatically pull in bug and CVE fixes
+
+```yaml
+spec:
+  image:
+    productVersion: 1.2.3
+    upgradeChannel: Backports
+```
+
+| Operator version | Image                                                           |
+| ---------------- | --------------------------------------------------------------- |
+| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-backports` |
+| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-backports` |
+| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3-backports`  |
 
 #### Automatically pull in new SDP versions
 
@@ -106,17 +143,17 @@ spec:
 spec:
   image:
     productVersion: 1.2.3
-    upgradePolicy: LatestSDPPatch
+    upgradeChannel: LatestSDPPatch
 ```
 
-| Operator version | Image                                                 |
-| ---------------- | ----------------------------------------------------- |
-| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11` |
-| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11` |
-| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3`  |
+| Operator version | Image                                                                |
+| ---------------- | -------------------------------------------------------------------- |
+| 26.11.0          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-security-fixes` |
+| 26.11.1          | `oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-security-fixes` |
+| 27.3.0           | `oci.stackable.tech/sdp/airflow:1.2.3-stackable27.3-security-fixes`  |
 
 ### How to make this a non-breaking feature
 
-1. Rename field `stackableVersionPolicy` to `upgradePolicy` (using CRD versioning). We might to skip this as it's not important enough to cause a breaking change across the platform.
-2. `LatestPatch` aliases to `LatestSDPPatch`
-3. Going forward, `Exact` setups will default to the `-r00001` image (hardcoding is fine here). This is because if they would still use -stackable26.11.0 they would instead use a floating tag (and thus `LatestRevision`)
+1. Rename field `stackableVersionPolicy` to `upgradeChannel` (using CRD versioning). We might to skip this as it's not important enough to cause a breaking change across the platform.
+2. `LatestPatch` aliases to `Backports`
+3. Going forward, `Exact` setups will default to the `-backports-r00001` image (hardcoding is fine here).
