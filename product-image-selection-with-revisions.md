@@ -8,19 +8,6 @@ Quick reminder: What [Lars wants](https://stackable-workspace.slack.com/archives
 > - How customers find out.
 > - Output: a decision and/or an ADR (I know, old friend!)
 
-### How users could already do it today (custom image)
-
-```yaml
-spec:
-  image:
-    productVersion: 1.2.3
-    custom: oci.stackable.tech/sdp/airflow:1.2.3-stackable26.11-backports-r00042
-```
-
-Cons:
-
-- This (potentially) brakes on SDP upgrade to 27.3.0, as the 27.3.0 operator pulls a 26.11 image
-
 ### Proposal
 
 We have 2 docker-images release branches (currently only one):
