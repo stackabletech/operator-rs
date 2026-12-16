@@ -148,3 +148,117 @@ spec:
 1. Rename field `stackableVersionPolicy` to `upgradeChannel` (using CRD versioning). We might to skip this as it's not important enough to cause a breaking change across the platform.
 2. `LatestPatch` aliases to `Backports`
 3. Going forward, `Exact` setups will default to the `-backports-r00001` image (hardcoding is fine here).
+
+# Diff to Malte
+
+* 26.11 instead of 26.11.0. If we can ship bugfixes as revisions, why even over a SDP patch level?
+* channel naming
+* no enhancements channel
+* Keep docker-images branches changes minimal, improve later
+
+# Diff to Sönke
+
+* 26.11 vs 26.11.0 again
+* Batch "unimportant" stuff into weekly shipments
+* release branches are called differently. I like to give all streams an explicit name -> future proof
+
+# Open questions
+
+* Retention? How long to keep revisions? 00001 and latest obviously forever
+
+* When going with 26.11.0 instead of 26.11: Do we only backport into the *last* 26.11.x release? This forces SDP users to upgrade to the latest SDP version before being able to pull in a CVE fix. => It's impossible to modify 26.11.0, 26.11.1 and 26.11.2 if the branch is only called "26.11-XXX"
+
+
+
+
+
+
+
+
+
+
+
+
+# 1. Define “channel/stream/flavor” variants: Likely two (“security” and “security and bugfixes”)
+  => We decided on "channel". These are:
+  => 1. Only security fixes: `security`. Considered alternatives: `security-fixes`
+  => 2. Security fixes and bugfixes: `fixes` Considered alternatives: `backports`, `bugfixes`, `security-fixes-and-bugfixes`
+  => 3. *Not for now*, we can add that later if requested by customers: `enhancements` Considered alternatives: `features` (technically wrong, as it not only include features, but also fixes)
+
+# 2. Define image tag naming convention
+
+If we can ship bugfixes as revisions, why even over a SDP patch level?
+
+### Option 1: `airflow:1.2.3-stackable26.11.0-security-r0001` (better safe than sorry)
+
+We don't see a reason to ever bump this higher than `.0`. However, if for *some* reason we can't keep this promise (we need to break the operator <-> image contract), we have the *option* of bumping it. This needs to be extensively discussed once it happens.
+
+If the SDP releases 26.11.0, 26.11.1 and 26.11.2 are available, we we only ship a new revision to 26.11.2.
+The reason is that we *absolutely* need to make this operator <-> image contract breakage - so it's impossible to solve in `26.11.{0,1}` -> We can only solve the problem in 26.11.2 -> It's the reason 26.11.2 exists in the first place.
+
+TODO: Think of a concrete example.
+
+One can argue it's bad for users, they first need to upgrade SDP (26.11.0 -> 26.11.2) to get a CVE fix (without resorting to custom images).
+However, Option 2 would yeeeeet it out into their 26.11.0 setup, thus breaking it - is this really better? ;P
+Side note: "Legally" we are allowed to have breaking changes to fix security issues.
+
+### Option 2: `airflow:1.2.3-stackable26.11-security-r0001` (yeeeet it out)
+
+* Every operator needs to be able to work with all older product images.
+** E.g. we can't add a new binary to the product image to fix a bug.
+** E.g. if we are missing a `/foo.jar` symlink to a `/foo-1.2.3.jar` file and need to update the JAR file to `/foo-1.2.4.jar`
+*** This concrete example can be solved, as the operator going forward will use `/foo-*.jar`.
+** Technically we are allowed to do breaking changes to fix security issues, so this is mostly a problem for the `fixes` channel.
+** Question: **How high is the likelihood of a bugfix breaking the operator <-> image contract???**
+
+# 3. CRD design → How to automatically pull them in
+
+Sebastian:
+
+```yaml
+spec:
+  image:
+    productVersion: 1.2.3
+    upgradeChannel:
+      exactSecurity: # defaults to {}
+        "26.11": 42
+      exactFix: # defaults to {}
+        "26.11": 42
+      security: {}
+      fixes: {}
+```
+
+ODER
+
+```yaml
+spec:
+  image:
+    productVersion: 1.2.3
+    channel: Security/Fixes # Defaults to Security
+    upgradePolicy: # complex enum, defaults to {"exact": {}}
+      follow: {}
+      exact:
+        revisionSelector: # optional, defaults to null. If release is not given, default to 1
+          "26.11": 42
+```
+
+Malte:
+
+```yaml
+spec:
+  image:
+    productVersion: 1.2.3
+    channel: Security/Fixes # Defaults to Security
+    policy: # complex enum, defaults to {"exact": {"revision": 1}}
+      follow: {}
+      exact:
+        revision: 1 # defaults to 1
+```
+
+# 4. How often to we want to ship a new revision?
+WIP by @sbernauer:
+  => "security-fixes": on commit, also weekly (e.g. Wednesday) if no release on the last week
+  => "backport": weekly (e.g. Wednesday) if no release on the last week, can be triggered early if a bug is really bad
+    - TODO: How can we identify bad enough?
+
+# 5. To branch or not to branch (Maltes proposal) → As of current knowledge this is internal and we can change it later (non-breaking) (edited)
