@@ -22,6 +22,7 @@ kube-ws = ["kube/ws"]
 kube-cel = ["kube/cel"]
 kube-http-proxy = ["kube/http-proxy"]
 kube-socks5 = ["kube/socks5"]
+kube-unstable-runtime = ["kube/unstable-runtime"]
 
 [dependencies]
 stackable-agent = { path = "../stackable-agent", optional = true }
