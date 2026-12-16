@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Add `kube-unstable-runtime` feature, which enables the `unstable-runtime` feature on `kube` ([#XXXX]).
+
+[#XXXX]: https://github.com/stackabletech/operator-rs/pull/XXXX
+
 ## [0.124.0] - 2026-12-10
 
 ### Changed
