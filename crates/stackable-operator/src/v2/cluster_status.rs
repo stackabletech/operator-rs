@@ -7,16 +7,22 @@ use snafu::{ResultExt, Snafu};
 
 use crate::{
     client::{Client, GetApi},
+    cluster_resources::ClusterResource,
     commons::cluster_operation::ClusterOperation,
     kube::{
         Resource,
         core::{NamespaceResourceScope, error_boundary::InvalidObject},
+        runtime::reflector::Lookup,
     },
     status::condition::{
         ClusterCondition, ClusterConditionType, ConditionBuilder, HasStatusCondition,
         compute_conditions, operations::ClusterOperationsConditionBuilder,
     },
-    v2::invalid_cluster::{self, InvalidCluster},
+    v2::{
+        cluster_resources::list_deployed_cluster_resources,
+        invalid_cluster::{self, InvalidCluster},
+        types::operator::{ControllerName, OperatorName, ProductName},
+    },
 };
 
 /// Not public, because [`update_status_after_error`] only logs it.
@@ -46,8 +52,7 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 /// `cluster_operation` is not called and the `ReconciliationPaused` condition keeps its value.
 ///
 /// `workload_condition_builders` must be built from the deployed workloads, because nothing was
-/// applied. See
-/// [`list_deployed_cluster_resources`](crate::v2::cluster_resources::list_deployed_cluster_resources).
+/// applied. See [`list_deployed_workloads`].
 ///
 /// A failure of this update is only logged, because the caller returns the reconciliation error.
 pub async fn update_status_after_error<K>(
@@ -87,6 +92,42 @@ pub async fn update_status_after_error<K>(
             error = &status_error as &dyn std::error::Error,
             "Failed to update the status after a failed reconciliation"
         );
+    }
+}
+
+/// Lists the deployed workloads of type `T` which belong to the given cluster, to be used after a
+/// reconciliation failed.
+///
+/// Returns `None` if they could not be listed. This failure is only logged, because the caller
+/// returns the reconciliation error.
+///
+/// Only the metadata of `cluster` is used, so it may be a cluster which could not be deserialized.
+pub async fn list_deployed_workloads<T: ClusterResource>(
+    client: &Client,
+    product_name: &ProductName,
+    operator_name: &OperatorName,
+    controller_name: &ControllerName,
+    cluster: &impl Lookup,
+) -> Option<Vec<T>> {
+    let deployed = list_deployed_cluster_resources::<T>(
+        client,
+        product_name,
+        operator_name,
+        controller_name,
+        cluster,
+    )
+    .await;
+
+    match deployed {
+        Ok(workloads) => Some(workloads),
+        Err(error) => {
+            tracing::warn!(
+                error = &error as &dyn std::error::Error,
+                kind = %T::kind(&()),
+                "Failed to list the deployed workloads"
+            );
+            None
+        }
     }
 }
 
