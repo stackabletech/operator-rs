@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Add `PodBuilder::add_native_sidecar`, which adds a container as an init container with
+  `restartPolicy: Always`. Unlike `add_init_container`, it sets no default resources and requires a
+  CPU and a memory limit ([#1359]).
+
+### Changed
+
+- BREAKING: `v2::product_logging::framework::vector_container` takes a `VectorContainerMode`. Pass
+  `VectorContainerMode::Sidecar` to keep the current container. `VectorContainerMode::NativeSidecar`
+  builds Vector as a native sidecar that stops on SIGTERM instead of the shutdown file ([#1359]).
+
+[#1359]: https://github.com/stackabletech/operator-rs/pull/1359
+
 ## [0.124.0] - 2026-12-10
 
 ### Changed

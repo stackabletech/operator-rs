@@ -125,7 +125,7 @@ where
     Ok(validated_container_log_config_choice)
 }
 
-fn regular_vector_container(
+fn sidecar_vector_container(
     container_name: &ContainerName,
     image: &ResolvedProductImage,
     vector_container_log_config: &VectorContainerLogConfig,
@@ -236,8 +236,10 @@ fn regular_vector_container(
 /// How [`vector_container`] runs Vector.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VectorContainerMode {
-    /// A regular container. Vector stops once the main container writes the shutdown file.
-    Regular,
+    /// A sidecar as a regular container beside the main containers, to be added with
+    /// [`PodBuilder::add_container`](crate::builder::pod::PodBuilder::add_container). Vector stops
+    /// once the main container writes the shutdown file.
+    Sidecar,
 
     /// A [native sidecar](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/),
     /// i.e. an init container with `restartPolicy: Always`, to be added with
@@ -264,7 +266,7 @@ pub fn vector_container(
     mode: VectorContainerMode,
 ) -> Container {
     match mode {
-        VectorContainerMode::Regular => regular_vector_container(
+        VectorContainerMode::Sidecar => sidecar_vector_container(
             container_name,
             image,
             vector_container_log_config,
@@ -274,7 +276,7 @@ pub fn vector_container(
             extra_env_vars,
         ),
         VectorContainerMode::NativeSidecar => {
-            let mut container = regular_vector_container(
+            let mut container = sidecar_vector_container(
                 container_name,
                 image,
                 vector_container_log_config,
@@ -291,7 +293,7 @@ pub fn vector_container(
 
             container.restart_policy = Some("Always".to_owned());
 
-            // `DATA_DIR` is set by `regular_vector_container`.
+            // `DATA_DIR` is set by `sidecar_vector_container`.
             container.args = Some(vec![formatdoc! {"
                 {COMMON_BASH_TRAP_FUNCTIONS}
                 mkdir --parents \"$DATA_DIR\"
@@ -488,7 +490,7 @@ mod tests {
             &VolumeName::from_str_unsafe("config"),
             &VolumeName::from_str_unsafe("log"),
             EnvVarSet::new().with_value(&EnvVarName::from_str_unsafe("CUSTOM_ENV"), "test"),
-            VectorContainerMode::Regular,
+            VectorContainerMode::Sidecar,
         );
 
         assert_eq!(
@@ -641,9 +643,9 @@ mod tests {
         };
 
         let mut native = build(VectorContainerMode::NativeSidecar, extra_env_vars());
-        let mut expected = build(VectorContainerMode::Regular, extra_env_vars());
+        let mut expected = build(VectorContainerMode::Sidecar, extra_env_vars());
 
-        // Apart from these three fields, the native sidecar is the regular container.
+        // Apart from these three fields, the native sidecar is the sidecar.
         expected.restart_policy = Some("Always".to_owned());
         expected.args = Some(vec![format!(
             "{COMMON_BASH_TRAP_FUNCTIONS}\n\
