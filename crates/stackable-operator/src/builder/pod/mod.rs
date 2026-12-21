@@ -58,6 +58,12 @@ pub enum Error {
         "Colliding volume name {colliding_volume_name:?} in volumes with different content"
     ))]
     VolumeNameCollision { colliding_volume_name: String },
+
+    #[snafu(display("native sidecar {container_name:?} has no {resource} limit"))]
+    NativeSidecarLimitMissing {
+        container_name: String,
+        resource: &'static str,
+    },
 }
 
 /// A builder to build [`Pod`] or [`PodTemplateSpec`] objects.
@@ -251,6 +257,39 @@ impl PodBuilder {
             .get_or_insert_with(Vec::new)
             .push(container);
         self
+    }
+
+    /// Adds the given container as a [native sidecar](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/):
+    /// an init container with `restartPolicy: Always`, which runs beside the main containers.
+    ///
+    /// Unlike [`Self::add_init_container`], no default resources are set.
+    /// The container must have a CPU and a memory limit, otherwise [`Error::NativeSidecarLimitMissing`] is returned.
+    ///
+    /// The kubelet starts native sidecars in the order they were added and stops them in reverse order after all main containers have exited.
+    /// The container therefore
+    ///
+    /// - must handle SIGTERM. Bash as PID 1 ignores it without a trap.
+    /// - must not exit on its own while a main container runs. The kubelet restarts it, with backoff.
+    pub fn add_native_sidecar(&mut self, mut container: Container) -> Result<&mut Self> {
+        let limits = container
+            .resources
+            .as_ref()
+            .and_then(|resources| resources.limits.as_ref());
+        for resource in ["cpu", "memory"] {
+            if !limits.is_some_and(|limits| limits.contains_key(resource)) {
+                return NativeSidecarLimitMissingSnafu {
+                    container_name: container.name,
+                    resource,
+                }
+                .fail();
+            }
+        }
+        // Makes the resource a native sidecar.
+        container.restart_policy = Some("Always".to_owned());
+        self.init_containers
+            .get_or_insert_with(Vec::new)
+            .push(container);
+        Ok(self)
     }
 
     pub fn add_tolerations(&mut self, tolerations: Vec<Toleration>) -> &mut Self {
@@ -815,5 +854,78 @@ mod tests {
                 duration,
             }) if duration == too_long_duration
         ));
+    }
+
+    #[rstest]
+    fn builder_native_sidecar(
+        mut pod_builder_with_name_and_container: PodBuilder,
+        dummy_container: Container,
+    ) {
+        let init_container = ContainerBuilder::with_stackable_defaults("init")
+            .expect("ContainerBuilder not created")
+            .image("stackable/zookeeper:2.4.14")
+            .build();
+        let mut sidecar = dummy_container.clone();
+        sidecar.name = "sidecar".to_owned();
+
+        let pod = pod_builder_with_name_and_container
+            .add_init_container(init_container)
+            .add_native_sidecar(sidecar)
+            .unwrap()
+            .build()
+            .unwrap();
+
+        let init_containers = pod.spec.unwrap().init_containers.unwrap();
+        let names: Vec<_> = init_containers.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["init", "sidecar"]);
+        assert_eq!(init_containers[0].restart_policy, None);
+        assert_eq!(init_containers[1].restart_policy.as_deref(), Some("Always"));
+        assert_eq!(init_containers[1].resources, dummy_container.resources);
+    }
+
+    fn quantities(entries: &[(&str, &str)]) -> BTreeMap<String, Quantity> {
+        entries
+            .iter()
+            .map(|(resource, quantity)| (resource.to_string(), Quantity(quantity.to_string())))
+            .collect()
+    }
+
+    #[rstest]
+    #[case::no_resources(None, "cpu")]
+    #[case::no_limits(Some(ResourceRequirements::default()), "cpu")]
+    #[case::no_cpu_limit(
+        Some(ResourceRequirements { limits: Some(quantities(&[("memory", "128Mi")])), ..Default::default() }),
+        "cpu"
+    )]
+    #[case::no_memory_limit(
+        Some(ResourceRequirements { limits: Some(quantities(&[("cpu", "1")])), ..Default::default() }),
+        "memory"
+    )]
+    // Requests are no substitute for limits.
+    #[case::only_requests(
+        Some(ResourceRequirements {
+            requests: Some(quantities(&[("cpu", "1"), ("memory", "128Mi")])),
+            ..Default::default()
+        }),
+        "cpu"
+    )]
+    fn builder_native_sidecar_without_limits(
+        mut dummy_container: Container,
+        #[case] resources: Option<ResourceRequirements>,
+        #[case] missing: &'static str,
+    ) {
+        dummy_container.resources = resources;
+        let mut pod_builder = PodBuilder::new();
+
+        let result = pod_builder.add_native_sidecar(dummy_container);
+
+        assert_eq!(
+            result.err(),
+            Some(Error::NativeSidecarLimitMissing {
+                container_name: "container".to_owned(),
+                resource: missing,
+            })
+        );
+        assert_eq!(pod_builder.init_containers, None);
     }
 }

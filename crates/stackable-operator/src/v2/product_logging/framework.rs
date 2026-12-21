@@ -1,5 +1,6 @@
 use std::{fmt::Display, str::FromStr};
 
+use indoc::formatdoc;
 use snafu::{OptionExt, ResultExt, Snafu};
 use strum::{EnumDiscriminants, IntoStaticStr};
 
@@ -15,6 +16,7 @@ use crate::{
             ContainerLogConfigChoice, CustomContainerLogConfig, LogLevel, Logging,
         },
     },
+    utils::COMMON_BASH_TRAP_FUNCTIONS,
     v2::{
         builder::pod::container::{EnvVarName, EnvVarSet, new_container_builder},
         role_group_utils,
@@ -40,6 +42,11 @@ pub const STACKABLE_LOG_DIR: &str = "/stackable/log";
 
 // Copy of the private constant `stackable_operator::product_logging::framework::VECTOR_AGGREGATOR_CM_KEY`
 constant!(VECTOR_AGGREGATOR_CM_KEY: ConfigMapKey = "ADDRESS");
+
+constant!(ENV_VAR_NAME_VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS: EnvVarName = "VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS");
+
+// Bounds how long an unreachable aggregator can delay the end of the Pod (Vector default: 60 s).
+const VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS: &str = "10";
 
 // Copy of the private constant `stackable_operator::product_logging::framework::VECTOR_AGGREGATOR_ADDRESS`
 constant!(ENV_VAR_NAME_VECTOR_AGGREGATOR_ADDRESS: EnvVarName = "VECTOR_AGGREGATOR_ADDRESS");
@@ -118,8 +125,7 @@ where
     Ok(validated_container_log_config_choice)
 }
 
-/// Builds the Vector container
-pub fn vector_container(
+fn regular_vector_container(
     container_name: &ContainerName,
     image: &ResolvedProductImage,
     vector_container_log_config: &VectorContainerLogConfig,
@@ -227,6 +233,78 @@ pub fn vector_container(
             .build()
 }
 
+/// How [`vector_container`] runs Vector.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VectorContainerMode {
+    /// A regular container. Vector stops once the main container writes the shutdown file.
+    Regular,
+
+    /// A [native sidecar](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/),
+    /// i.e. an init container with `restartPolicy: Always`, to be added with
+    /// [`PodBuilder::add_native_sidecar`](crate::builder::pod::PodBuilder::add_native_sidecar).
+    ///
+    /// Vector ignores the shutdown file. The kubelet sends SIGTERM to native sidecars after all
+    /// regular containers have exited. The SIGTERM is forwarded to Vector, which then sends the
+    /// remaining logs. If Vector crashes, the container exits and the kubelet restarts it.
+    ///
+    /// `VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS` is set to 10 unless `extra_env_vars` sets it.
+    NativeSidecar,
+}
+
+/// Builds the Vector container
+#[allow(clippy::too_many_arguments)]
+pub fn vector_container(
+    container_name: &ContainerName,
+    image: &ResolvedProductImage,
+    vector_container_log_config: &VectorContainerLogConfig,
+    resource_names: &role_group_utils::ResourceNames,
+    log_config_volume_name: &VolumeName,
+    log_volume_name: &VolumeName,
+    extra_env_vars: EnvVarSet,
+    mode: VectorContainerMode,
+) -> Container {
+    match mode {
+        VectorContainerMode::Regular => regular_vector_container(
+            container_name,
+            image,
+            vector_container_log_config,
+            resource_names,
+            log_config_volume_name,
+            log_volume_name,
+            extra_env_vars,
+        ),
+        VectorContainerMode::NativeSidecar => {
+            let mut container = regular_vector_container(
+                container_name,
+                image,
+                vector_container_log_config,
+                resource_names,
+                log_config_volume_name,
+                log_volume_name,
+                EnvVarSet::new()
+                    .with_value(
+                        &ENV_VAR_NAME_VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS,
+                        VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS,
+                    )
+                    .merge(extra_env_vars),
+            );
+
+            container.restart_policy = Some("Always".to_owned());
+
+            // `DATA_DIR` is set by `regular_vector_container`.
+            container.args = Some(vec![formatdoc! {"
+                {COMMON_BASH_TRAP_FUNCTIONS}
+                mkdir --parents \"$DATA_DIR\"
+                prepare_signal_handlers
+                /stackable/bin/vector-with-env-var-interpolation &
+                wait_for_termination $!"
+            }]);
+
+            container
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::str::FromStr;
@@ -237,17 +315,20 @@ mod tests {
         ENV_VAR_NAME_CLUSTER_NAME, ENV_VAR_NAME_DATA_DIR, ENV_VAR_NAME_LOG_DIR,
         ENV_VAR_NAME_NAMESPACE, ENV_VAR_NAME_ROLE_GROUP_NAME, ENV_VAR_NAME_ROLE_NAME,
         ENV_VAR_NAME_VECTOR_AGGREGATOR_ADDRESS, ENV_VAR_NAME_VECTOR_CONFIG_YAML,
-        ENV_VAR_NAME_VECTOR_FILE_LOG_LEVEL, ENV_VAR_NAME_VECTOR_LOG, ErrorDiscriminants,
-        VECTOR_AGGREGATOR_CM_KEY, ValidatedContainerLogConfigChoice, VectorContainerLogConfig,
+        ENV_VAR_NAME_VECTOR_FILE_LOG_LEVEL, ENV_VAR_NAME_VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS,
+        ENV_VAR_NAME_VECTOR_LOG, ErrorDiscriminants, VECTOR_AGGREGATOR_CM_KEY,
+        ValidatedContainerLogConfigChoice, VectorContainerLogConfig, VectorContainerMode,
         validate_logging_configuration_for_container, vector_container,
     };
     use crate::{
         commons::product_image_selection::ResolvedProductImage,
+        k8s_openapi::api::core::v1::EnvVar,
         kvp::LabelValue,
         product_logging::spec::{
             AutomaticContainerLogConfig, ConfigMapLogConfig, ContainerLogConfig,
             ContainerLogConfigChoice, CustomContainerLogConfig, Logging,
         },
+        utils::COMMON_BASH_TRAP_FUNCTIONS,
         v2::{
             builder::pod::container::{EnvVarName, EnvVarSet},
             role_group_utils,
@@ -272,6 +353,7 @@ mod tests {
         let _ = ENV_VAR_NAME_VECTOR_CONFIG_YAML;
         let _ = ENV_VAR_NAME_VECTOR_FILE_LOG_LEVEL;
         let _ = ENV_VAR_NAME_VECTOR_LOG;
+        let _ = &*ENV_VAR_NAME_VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS;
     }
 
     #[test]
@@ -406,6 +488,7 @@ mod tests {
             &VolumeName::from_str_unsafe("config"),
             &VolumeName::from_str_unsafe("log"),
             EnvVarSet::new().with_value(&EnvVarName::from_str_unsafe("CUSTOM_ENV"), "test"),
+            VectorContainerMode::Regular,
         );
 
         assert_eq!(
@@ -520,5 +603,79 @@ mod tests {
             }),
             serde_json::to_value(vector_container).expect("should be serializable")
         );
+    }
+    #[test]
+    fn test_vector_container_native_sidecar() {
+        let image = ResolvedProductImage {
+            product_version: "1.0.0".to_owned(),
+            app_version_label_value: LabelValue::from_str("1.0.0-stackable0.0.0-dev")
+                .expect("should be a valid label value"),
+            image: "oci.stackable.tech/sdp/product:1.0.0-stackable0.0.0-dev".to_string(),
+            image_pull_policy: "Always".to_owned(),
+            pull_secrets: None,
+        };
+        let vector_container_log_config = VectorContainerLogConfig {
+            log_config: ValidatedContainerLogConfigChoice::Automatic(
+                AutomaticContainerLogConfig::default(),
+            ),
+            vector_aggregator_config_map_name: ConfigMapName::from_str_unsafe("vector-aggregator"),
+        };
+        let resource_names = role_group_utils::ResourceNames {
+            cluster_name: ClusterName::from_str_unsafe("test-cluster"),
+            role_name: RoleName::from_str_unsafe("role"),
+            role_group_name: RoleGroupName::from_str_unsafe("role-group"),
+        };
+        let extra_env_vars =
+            || EnvVarSet::new().with_value(&EnvVarName::from_str_unsafe("CUSTOM_ENV"), "test");
+        let build = |mode: VectorContainerMode, extra_env_vars: EnvVarSet| {
+            vector_container(
+                &ContainerName::from_str_unsafe("vector"),
+                &image,
+                &vector_container_log_config,
+                &resource_names,
+                &VolumeName::from_str_unsafe("config"),
+                &VolumeName::from_str_unsafe("log"),
+                extra_env_vars,
+                mode,
+            )
+        };
+
+        let mut native = build(VectorContainerMode::NativeSidecar, extra_env_vars());
+        let mut expected = build(VectorContainerMode::Regular, extra_env_vars());
+
+        // Apart from these three fields, the native sidecar is the regular container.
+        expected.restart_policy = Some("Always".to_owned());
+        expected.args = Some(vec![format!(
+            "{COMMON_BASH_TRAP_FUNCTIONS}\n\
+            mkdir --parents \"$DATA_DIR\"\n\
+            prepare_signal_handlers\n\
+            /stackable/bin/vector-with-env-var-interpolation &\n\
+            wait_for_termination $!"
+        )]);
+        let mut expected_env = expected.env.take().expect("vector_container sets env vars");
+        expected_env.push(EnvVar {
+            name: "VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS".to_owned(),
+            value: Some("10".to_owned()),
+            ..EnvVar::default()
+        });
+        expected_env.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut native_env = native.env.take().expect("vector_container sets env vars");
+        native_env.sort_by(|a, b| a.name.cmp(&b.name));
+
+        assert_eq!(native_env, expected_env);
+        assert_eq!(native, expected);
+
+        let overridden = build(
+            VectorContainerMode::NativeSidecar,
+            EnvVarSet::new().with_value(&ENV_VAR_NAME_VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS, "30"),
+        );
+        let limits: Vec<_> = overridden
+            .env
+            .expect("vector_container sets env vars")
+            .into_iter()
+            .filter(|env_var| env_var.name == "VECTOR_GRACEFUL_SHUTDOWN_LIMIT_SECS")
+            .map(|env_var| env_var.value)
+            .collect();
+        assert_eq!(limits, [Some("30".to_owned())]);
     }
 }
