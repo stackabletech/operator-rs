@@ -9,10 +9,12 @@
 use axum::{
     extract::Request,
     http::{
-        HeaderMap, Method, StatusCode, Version,
+        HeaderMap, StatusCode, Version,
         header::{FORWARDED, HeaderName},
     },
 };
+// Not taken from `axum::http`, because axum accepts `http` versions without `Method::QUERY`.
+use http::Method;
 use opentelemetry::KeyValue;
 use opentelemetry_semantic_conventions::attribute::{
     ERROR_TYPE, HTTP_REQUEST_METHOD, HTTP_RESPONSE_STATUS_CODE, HTTP_ROUTE,
