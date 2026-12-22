@@ -209,16 +209,31 @@ mod test {
 
     use super::*;
 
-    #[test]
-    fn known_methods_keep_their_name() {
-        assert_eq!(http_request_method(&Method::GET), "GET");
-        assert_eq!(http_request_method(&Method::QUERY), "QUERY");
+    #[rstest]
+    fn known_methods_keep_their_name(
+        #[values(
+            "CONNECT", "DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "QUERY", "TRACE"
+        )]
+        name: &str,
+    ) {
+        let method = Method::from_bytes(name.as_bytes()).expect("valid method");
+        assert_eq!(http_request_method(&method), name);
     }
 
-    #[test]
-    fn unknown_methods_are_other() {
-        let method = Method::from_bytes(b"BREW").expect("valid method");
+    #[rstest]
+    fn unknown_methods_are_other(#[values("BREW", "PROPFIND", "get")] name: &str) {
+        let method = Method::from_bytes(name.as_bytes()).expect("valid method");
         assert_eq!(http_request_method(&method), OTHER_METHOD);
+    }
+
+    #[rstest]
+    #[case(Version::HTTP_09, "0.9")]
+    #[case(Version::HTTP_10, "1.0")]
+    #[case(Version::HTTP_11, "1.1")]
+    #[case(Version::HTTP_2, "2")]
+    #[case(Version::HTTP_3, "3")]
+    fn protocol_versions_follow_the_conventions(#[case] version: Version, #[case] expected: &str) {
+        assert_eq!(network_protocol_version(version), Some(expected));
     }
 
     #[rstest]

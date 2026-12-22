@@ -760,7 +760,7 @@ mod test {
     use opentelemetry::{KeyValue, metrics::MeterProvider};
     use opentelemetry_sdk::metrics::{
         InMemoryMetricExporter, PeriodicReader, SdkMeterProvider,
-        data::{AggregatedMetrics, MetricData, ScopeMetrics},
+        data::{AggregatedMetrics, MetricData, ResourceMetrics, ScopeMetrics},
     };
     use rstest::rstest;
     use tower::ServiceExt;
@@ -912,6 +912,62 @@ mod test {
         assert_eq!(
             value(attributes, semconv::attribute::URL_SCHEME).as_deref(),
             Some("http")
+        );
+    }
+
+    #[tokio::test]
+    async fn records_seconds_in_the_advised_buckets() {
+        let (provider, exporter) = meter_provider();
+        let handler_duration = std::time::Duration::from_millis(50);
+        let router = Router::new()
+            .route(
+                "/slow",
+                get(move || async move { tokio::time::sleep(handler_duration).await }),
+            )
+            .layer(TraceLayer::new().with_meter(provider.meter("test")));
+        let request = Request::builder()
+            .uri("/slow")
+            .body(Body::empty())
+            .expect("valid request");
+
+        router.oneshot(request).await.expect("router is infallible");
+
+        provider.force_flush().expect("in-memory flush succeeds");
+        let collections = exporter
+            .get_finished_metrics()
+            .expect("in-memory exporter is readable");
+        let metric = collections
+            .iter()
+            .flat_map(ResourceMetrics::scope_metrics)
+            .flat_map(ScopeMetrics::metrics)
+            .find(|metric| metric.name() == "http.server.request.duration")
+            .expect("the request was recorded");
+        assert_eq!(metric.unit(), "s");
+
+        let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = metric.data() else {
+            panic!("unexpected metric data: {metric:?}");
+        };
+        let points: Vec<_> = histogram.data_points().collect();
+        assert_eq!(points.len(), 1, "{points:?}");
+        let point = points[0];
+        assert_eq!(point.count(), 1);
+        assert_eq!(
+            point.bounds().collect::<Vec<_>>(),
+            [
+                0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0
+            ]
+        );
+        // The upper bound leaves room for a slow machine and still rejects milliseconds.
+        assert!(
+            (handler_duration.as_secs_f64()..10.0).contains(&point.sum()),
+            "{point:?}"
+        );
+        assert!(
+            point
+                .attributes()
+                .any(|kv| *kv
+                    == KeyValue::new(semconv::attribute::HTTP_RESPONSE_STATUS_CODE, 200_i64)),
+            "{point:?}"
         );
     }
 
