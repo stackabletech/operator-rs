@@ -161,9 +161,12 @@ where
 
 /// Computes the conditions of the cluster after a reconciliation failed.
 ///
-/// `Stopped` keeps its previous value, because it is derived from a cluster spec which was not
-/// applied. `ReconciliationPaused` keeps its value if `cluster_operation` is `None`, i.e. if the
-/// cluster spec is not available.
+/// `Stopped` keeps its previous value, because it is not known whether the `stopped` flag of the
+/// cluster spec was applied. If the reconciliation failed after the workloads were applied, then
+/// `Stopped` lags behind until the next successful reconciliation.
+///
+/// `ReconciliationPaused` keeps its value if `cluster_operation` is `None`, i.e. if the cluster
+/// spec is not available.
 fn build_cluster_conditions_after_error(
     cluster: &impl HasStatusCondition,
     cluster_operation: Option<&ClusterOperation>,

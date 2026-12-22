@@ -1,4 +1,4 @@
-use snafu::{ResultExt, Snafu};
+use snafu::{OptionExt, ResultExt, Snafu};
 use strum::{EnumDiscriminants, IntoStaticStr};
 
 use super::types::{
@@ -14,7 +14,7 @@ use crate::{
     utils::format_full_controller_name,
     v2::{
         NameIsValidLabelValue,
-        controller_utils::{self, get_cluster_name, get_namespace, get_uid},
+        controller_utils::{self, get_namespace, get_uid},
         macros::attributed_string_type::MAX_LABEL_VALUE_LENGTH,
     },
 };
@@ -24,6 +24,9 @@ use crate::{
 pub enum Error {
     #[snafu(display("failed to get the metadata of the cluster"))]
     GetClusterMetadata { source: controller_utils::Error },
+
+    #[snafu(display("the cluster has no name"))]
+    MissingClusterName {},
 
     #[snafu(display("failed to list the deployed cluster resources"))]
     ListClusterResources {
@@ -85,14 +88,16 @@ pub async fn list_deployed_cluster_resources<T: ClusterResource>(
     controller_name: &ControllerName,
     cluster: &impl Lookup,
 ) -> Result<Vec<T>> {
-    let cluster_name = get_cluster_name(cluster).context(GetClusterMetadataSnafu)?;
+    // The name is not parsed as a `ClusterName`, because resources can be deployed for a cluster
+    // whose name is not valid, e.g. if they were applied before the name was restricted.
+    let cluster_name = cluster.name().context(MissingClusterNameSnafu)?;
     let cluster_namespace = get_namespace(cluster).context(GetClusterMetadataSnafu)?;
     let cluster_uid = get_uid(cluster).context(GetClusterMetadataSnafu)?;
 
     cluster_resources::list_deployed_cluster_resources(
         client,
         cluster_namespace.as_ref(),
-        cluster_name.as_ref(),
+        &cluster_name,
         &product_name.to_label_value(),
         &format_full_controller_name(
             &operator_name.to_label_value(),
