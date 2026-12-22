@@ -800,7 +800,16 @@ impl<'a> ClusterResources<'a> {
             return Ok(());
         }
 
-        match self.list_deployed_cluster_resources::<T>(client).await {
+        match list_deployed_cluster_resources::<T>(
+            client,
+            &self.namespace,
+            &self.app_instance,
+            &self.app_name,
+            &self.manager,
+            &self.cluster_uid,
+        )
+        .await
+        {
             Ok(deployed_cluster_resources) => {
                 let mut orphaned_resources = Vec::new();
 
@@ -862,54 +871,56 @@ impl<'a> ClusterResources<'a> {
             resource.name_any()
         }
     }
+}
 
-    /// Lists the deployed resources with instance, name, and managed-by labels equal to this
-    /// cluster instance.
-    ///
-    /// # Arguments
-    ///
-    /// * `client` - The client which is used to access Kubernetes
-    async fn list_deployed_cluster_resources<T: ClusterResource>(
-        &self,
-        client: &Client,
-    ) -> crate::client::Result<Vec<T>> {
-        let label_selector = LabelSelector {
-            match_expressions: Some(vec![
-                LabelSelectorRequirement {
-                    key: K8S_APP_INSTANCE_KEY.into(),
-                    operator: "In".into(),
-                    values: Some(vec![self.app_instance.clone()]),
-                },
-                LabelSelectorRequirement {
-                    key: K8S_APP_NAME_KEY.into(),
-                    operator: "In".into(),
-                    values: Some(vec![self.app_name.clone()]),
-                },
-                LabelSelectorRequirement {
-                    key: K8S_APP_MANAGED_BY_KEY.into(),
-                    operator: "In".into(),
-                    values: Some(vec![self.manager.clone()]),
-                },
-            ]),
-            ..Default::default()
-        };
+/// Lists the deployed resources with instance, name, and managed-by labels equal to the given
+/// cluster instance and an owner reference to it.
+///
+/// Use [`crate::v2::cluster_resources::list_deployed_cluster_resources`] outside of this crate.
+pub(crate) async fn list_deployed_cluster_resources<T: ClusterResource>(
+    client: &Client,
+    namespace: &str,
+    app_instance: &str,
+    app_name: &str,
+    manager: &str,
+    cluster_uid: &str,
+) -> crate::client::Result<Vec<T>> {
+    let label_selector = LabelSelector {
+        match_expressions: Some(vec![
+            LabelSelectorRequirement {
+                key: K8S_APP_INSTANCE_KEY.into(),
+                operator: "In".into(),
+                values: Some(vec![app_instance.to_owned()]),
+            },
+            LabelSelectorRequirement {
+                key: K8S_APP_NAME_KEY.into(),
+                operator: "In".into(),
+                values: Some(vec![app_name.to_owned()]),
+            },
+            LabelSelectorRequirement {
+                key: K8S_APP_MANAGED_BY_KEY.into(),
+                operator: "In".into(),
+                values: Some(vec![manager.to_owned()]),
+            },
+        ]),
+        ..Default::default()
+    };
 
-        let mut resources = client
-            .list_with_label_selector::<T>(&self.namespace, &label_selector)
-            .await?;
+    let mut resources = client
+        .list_with_label_selector::<T>(namespace, &label_selector)
+        .await?;
 
-        // filter out objects without a direct ownership relationship, for example:
-        // - indirect ownership where the labels are still propagated
-        // - objects owned by versions of the cluster recreated before/after the current snapshot
-        resources.retain(|resource| {
-            resource
-                .meta()
-                .owner_references
-                .iter()
-                .flatten()
-                .any(|reference| reference.uid == self.cluster_uid)
-        });
+    // filter out objects without a direct ownership relationship, for example:
+    // - indirect ownership where the labels are still propagated
+    // - objects owned by versions of the cluster recreated before/after the current snapshot
+    resources.retain(|resource| {
+        resource
+            .meta()
+            .owner_references
+            .iter()
+            .flatten()
+            .any(|reference| reference.uid == cluster_uid)
+    });
 
-        Ok(resources)
-    }
+    Ok(resources)
 }

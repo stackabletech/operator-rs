@@ -13,24 +13,59 @@ use crate::status::condition::{
 ///
 /// Currently only the `ClusterConditionType::Available` is implemented. This will be extended
 /// to support all `ClusterConditionType`s in the future.
-#[derive(Default)]
 pub struct DaemonSetConditionBuilder {
     daemon_sets: Vec<DaemonSet>,
+
+    /// `None` means that no condition is built if there are no DaemonSets.
+    availability_if_empty: Option<ClusterConditionStatus>,
+}
+
+impl Default for DaemonSetConditionBuilder {
+    fn default() -> Self {
+        Self {
+            daemon_sets: Vec::new(),
+            availability_if_empty: Some(ClusterConditionStatus::True),
+        }
+    }
 }
 
 impl ConditionBuilder for DaemonSetConditionBuilder {
     fn build_conditions(&self) -> ClusterConditionSet {
-        vec![self.available()].into()
+        if self.daemon_sets.is_empty() && self.availability_if_empty.is_none() {
+            ClusterConditionSet::new()
+        } else {
+            vec![self.available()].into()
+        }
     }
 }
 
 impl DaemonSetConditionBuilder {
+    /// Creates the builder for a cluster which can be available without DaemonSets. No condition
+    /// is built if there are none.
+    ///
+    /// `None` means that the DaemonSets could not be determined, so the availability is unknown.
+    pub fn from_daemon_sets(daemon_sets: Option<Vec<DaemonSet>>) -> Self {
+        match daemon_sets {
+            Some(daemon_sets) => Self {
+                daemon_sets,
+                availability_if_empty: None,
+            },
+            None => Self {
+                daemon_sets: Vec::new(),
+                availability_if_empty: Some(ClusterConditionStatus::Unknown),
+            },
+        }
+    }
+
     pub fn add(&mut self, ds: DaemonSet) {
         self.daemon_sets.push(ds);
     }
 
     fn available(&self) -> ClusterCondition {
-        let mut available = ClusterConditionStatus::True;
+        let mut available = match &self.availability_if_empty {
+            Some(availability) if self.daemon_sets.is_empty() => availability.clone(),
+            _ => ClusterConditionStatus::True,
+        };
         let mut unavailable_resources = vec![];
 
         for ds in &self.daemon_sets {
@@ -170,5 +205,38 @@ mod tests {
 
         assert_eq!(got.type_, expected.type_);
         assert_eq!(got.status, expected.status);
+    }
+
+    #[test]
+    fn condition_from_listed_resources() {
+        let unknown = DaemonSetConditionBuilder::from_daemon_sets(None);
+        let none = DaemonSetConditionBuilder::from_daemon_sets(Some(vec![]));
+        let available = DaemonSetConditionBuilder::from_daemon_sets(Some(vec![build_ds(1)]));
+
+        let availability = |condition_builder: &DaemonSetConditionBuilder| {
+            Vec::<ClusterCondition>::from(condition_builder.build_conditions())
+                .into_iter()
+                .map(|condition| (condition.type_, condition.status))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            vec![(
+                ClusterConditionType::Available,
+                ClusterConditionStatus::Unknown
+            )],
+            availability(&unknown)
+        );
+        assert_eq!(
+            Vec::<(ClusterConditionType, ClusterConditionStatus)>::new(),
+            availability(&none)
+        );
+        assert_eq!(
+            vec![(
+                ClusterConditionType::Available,
+                ClusterConditionStatus::True
+            )],
+            availability(&available)
+        );
     }
 }
