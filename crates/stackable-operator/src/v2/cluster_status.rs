@@ -15,8 +15,9 @@ use crate::{
         runtime::reflector::Lookup,
     },
     status::condition::{
-        ClusterCondition, ClusterConditionType, ConditionBuilder, HasStatusCondition,
-        compute_conditions, operations::ClusterOperationsConditionBuilder,
+        ClusterCondition, ClusterConditionSet, ClusterConditionStatus, ClusterConditionType,
+        ConditionBuilder, HasStatusCondition, compute_conditions,
+        operations::ClusterOperationsConditionBuilder,
     },
     v2::{
         cluster_resources::list_deployed_cluster_resources,
@@ -52,7 +53,8 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 /// `cluster_operation` is not called and the `ReconciliationPaused` condition keeps its value.
 ///
 /// `workload_condition_builders` must be built from the deployed workloads, because nothing was
-/// applied. See [`list_deployed_workloads`].
+/// applied. See [`list_deployed_workloads`]. If none of them reports the availability, then no
+/// workloads are deployed and the cluster is reported as `Available=False`.
 ///
 /// A failure of this update is only logged, because the caller returns the reconciliation error.
 pub async fn update_status_after_error<K>(
@@ -167,6 +169,9 @@ where
 ///
 /// `ReconciliationPaused` keeps its value if `cluster_operation` is `None`, i.e. if the cluster
 /// spec is not available.
+///
+/// `Available` is `False` if no workload condition builder reports it, because no workloads are
+/// deployed then.
 fn build_cluster_conditions_after_error(
     cluster: &impl HasStatusCondition,
     cluster_operation: Option<&ClusterOperation>,
@@ -184,6 +189,14 @@ fn build_cluster_conditions_after_error(
         .iter()
         .map(|condition_builder| *condition_builder as &dyn ConditionBuilder)
         .collect();
+    let availability_is_reported = workload_condition_builders.iter().any(|condition_builder| {
+        Vec::from(condition_builder.build_conditions())
+            .iter()
+            .any(|condition| condition.type_ == ClusterConditionType::Available)
+    });
+    if !availability_is_reported {
+        condition_builders.push(&NoWorkloadsConditionBuilder);
+    }
     if let Some(cluster_operation_cond_builder) = &cluster_operation_cond_builder {
         condition_builders.push(cluster_operation_cond_builder);
     }
@@ -200,12 +213,26 @@ fn build_cluster_conditions_after_error(
         .collect()
 }
 
+/// Reports the cluster as not available, because no workloads are deployed.
+struct NoWorkloadsConditionBuilder;
+
+impl ConditionBuilder for NoWorkloadsConditionBuilder {
+    fn build_conditions(&self) -> ClusterConditionSet {
+        vec![ClusterCondition {
+            type_: ClusterConditionType::Available,
+            status: ClusterConditionStatus::False,
+            message: Some("No workloads found.".to_owned()),
+            ..ClusterCondition::default()
+        }]
+        .into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
 
     use super::*;
-    use crate::status::condition::{ClusterConditionSet, ClusterConditionStatus};
 
     struct Cluster(Vec<ClusterCondition>);
 
@@ -257,6 +284,30 @@ mod tests {
             .iter()
             .find(|condition| condition.type_ == type_)
             .expect("the condition should be set")
+    }
+
+    /// Builds no condition, like the condition builder of a workload kind which is not deployed.
+    struct NotDeployedConditionBuilder;
+
+    impl ConditionBuilder for NotDeployedConditionBuilder {
+        fn build_conditions(&self) -> ClusterConditionSet {
+            ClusterConditionSet::new()
+        }
+    }
+
+    /// A cluster which was available must not stay available if its workloads are gone.
+    #[test]
+    fn failed_reconciliation_without_workloads_is_not_available() {
+        let conditions = build_cluster_conditions_after_error(
+            &Cluster(reconciled_conditions(&cluster_operation(false, false))),
+            Some(&cluster_operation(false, false)),
+            &[&NotDeployedConditionBuilder],
+        );
+
+        assert_eq!(
+            ClusterConditionStatus::False,
+            condition(&conditions, ClusterConditionType::Available).status
+        );
     }
 
     #[test]

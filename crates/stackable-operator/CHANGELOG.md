@@ -16,8 +16,9 @@ All notable changes to this project will be documented in this file.
   `DeploymentConditionBuilder::from_deployments`. They build no condition for a cluster without
   such workloads, and report `Available=Unknown` if they could not be determined ([#1354]).
 - Add `v2::cluster_status::update_status_after_error`, which patches the conditions in the status
-  of a cluster after a failed reconciliation. It keeps the `Stopped` condition and also works for
-  a cluster which could not be deserialized ([#1354]).
+  of a cluster after a failed reconciliation. It keeps the `Stopped` condition, reports a cluster
+  without deployed workloads as `Available=False`, and also works for a cluster which could not be
+  deserialized ([#1354]).
 - Add `v2::cluster_status::list_deployed_workloads`, which lists the deployed workloads of a
   cluster for `update_status_after_error` and only logs a failure ([#1354]).
 
