@@ -65,14 +65,22 @@ const OTEL_TRACE_ID_TO: &str = "opentelemetry.trace_id.to";
 /// at the cost of one histogram measurement and a few attribute allocations per request.
 ///
 /// Unless [`TraceLayer::with_meter`] provides a meter, the layer takes its histogram from the
-/// global meter provider when it is applied, which for axum is when the `Router` is built. Build
-/// the router after [`Tracing::init`](crate::Tracing::init): before that, the global provider is
-/// a no-op, and a histogram taken from it records nothing for the lifetime of the router.
+/// global meter provider when it is applied. Axum applies it to services and its default fallbacks
+/// while the `Router` is built, and to handlers in `Router::with_state`, which `axum::serve` and
+/// `Router::into_make_service` call. Build the router after
+/// [`Tracing::init`](crate::Tracing::init): before that, the global provider is a no-op, and a
+/// histogram taken from it never records anything.
+///
+/// A `Router` called as a service without `with_state` applies the layer to its handler and creates
+/// the histogram again for every request. Call `with_state(())` first to avoid that.
 ///
 /// The duration ends when the inner service has produced the response head, not when the body
 /// has been sent. A request whose future is dropped before that, for example because the client
 /// or the Kubernetes API server timed out, is recorded with `error.type` `cancelled` and no status
 /// code, so slow requests that never finish still appear in the histogram.
+///
+/// Overriding the known HTTP methods through `OTEL_INSTRUMENTATION_HTTP_KNOWN_METHODS` is not
+/// supported.
 ///
 /// ### Example with Axum
 ///
@@ -153,8 +161,11 @@ impl TraceLayer {
     ///
     /// Defaults to `http`. A server terminating TLS sets `https`. The headers are honoured without
     /// checking that a proxy set them, so unless a proxy in front replaces them, any client can
-    /// switch the recorded scheme between `http` and `https`. The scheme in the request URI is
-    /// never used, because it is empty for the usual origin-form request.
+    /// switch the recorded scheme between `http` and `https`. If the first element of `Forwarded`
+    /// has a `proto`, `X-Forwarded-Proto` is ignored, even if that `proto` is unknown.
+    ///
+    /// The scheme in the request URI is never used, because the client controls it and it is empty
+    /// for an HTTP/1 origin-form request.
     pub fn with_url_scheme(mut self, url_scheme: &'static str) -> Self {
         self.url_scheme = url_scheme;
         self
@@ -392,6 +403,8 @@ pub trait RequestExt {
     /// set with [`TraceLayer::with_url_scheme`], or `http` for a request that did not pass the
     /// layer. Any other header value and the scheme in the request URI are ignored, because the
     /// client controls them, so the attribute's values stay bounded.
+    ///
+    /// `X-Forwarded-Proto` only counts if the first element of `Forwarded` has no `proto`.
     fn url_scheme(&self) -> &'static str;
 }
 

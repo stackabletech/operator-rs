@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
     `Tracing::init`.
   - Add `TraceLayer::with_url_scheme` to set the `url.scheme` recorded for a request without a
     `Forwarded` or `X-Forwarded-Proto` header naming `http` or `https`. It defaults to `http`.
+    `X-Forwarded-Proto` is ignored if the first element of `Forwarded` has a `proto`.
   - Record a request whose future is dropped before it produced a response, for example on a
     client timeout, with `error.type` `cancelled` and no status code ([#1333]).
 
@@ -28,7 +29,9 @@ All notable changes to this project will be documented in this file.
     the method.
   - `url.scheme` is the scheme from a `Forwarded` or `X-Forwarded-Proto` header if it is `http` or
     `https`, otherwise the scheme set with `TraceLayer::with_url_scheme`. The scheme in the request
-    URI, which is empty for the usual origin-form request, is no longer used.
+    URI, which is empty for HTTP/1 origin-form requests, is no longer used. A server terminating
+    TLS itself must call `with_url_scheme("https")`, otherwise its HTTP/2 requests are recorded as
+    `http` instead of `https`.
   - `network.protocol.version` is recorded.
 
 [#1333]: https://github.com/stackabletech/operator-rs/pull/1333
