@@ -12,6 +12,9 @@ All notable changes to this project will be documented in this file.
 - Add `StatefulSetConditionBuilder::from_stateful_sets`. It reports a cluster without
   StatefulSets as `Available=False`, or as `Available=Unknown` if they could not be determined
   ([#1354]).
+- Add `DaemonSetConditionBuilder::from_daemon_sets` and
+  `DeploymentConditionBuilder::from_deployments`. They build no condition for a cluster without
+  such workloads, and report `Available=Unknown` if they could not be determined ([#1354]).
 - Add `v2::cluster_status::update_status_after_error`, which patches the conditions in the status
   of a cluster after a failed reconciliation. It keeps the `Stopped` condition and also works for
   a cluster which could not be deserialized ([#1354]).
