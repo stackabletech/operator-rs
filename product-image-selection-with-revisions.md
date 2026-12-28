@@ -200,7 +200,7 @@ Ubuntu: security/update (They call their channels "pockets")
 
 If we can ship bugfixes as revisions, why even over a SDP patch level on the product images?
 
-### Option 1: `airflow:1.2.3-stackable26.11.0-security-r0001` (better safe than sorry)
+### Option 1 (not chosen): `airflow:1.2.3-stackable26.11.0-security-r0001` (better safe than sorry)
 
 We don't see a reason to ever bump this higher than `.0`. However, if for *some* reason we can't keep this promise (we need to break the operator <-> image contract), we have the *option* of bumping it. This needs to be extensively discussed once it happens.
 
@@ -213,64 +213,82 @@ One can argue it's bad for users, they first need to upgrade SDP (26.11.0 -> 26.
 However, Option 2 would yeeeeet it out into their 26.11.0 setup, thus breaking it - is this really better? ;P
 Side note: "Legally" we are allowed to have breaking changes to fix security issues.
 
-### Option 2: `airflow:1.2.3-stackable26.11-security-r0001` (yeeeet it out)
+### Option 2 (chosen): `airflow:1.2.3-stackable26.11-security-r0001` (optimistic)
 
-* Every operator needs to be able to work with all older product images.
+* Every operator needs to be able to work with all older product images of the same SDP release line.
 ** E.g. we can't add a new binary to the product image to fix a bug.
 ** E.g. if we are missing a `/foo.jar` symlink to a `/foo-1.2.3.jar` file and need to update the JAR file to `/foo-1.2.4.jar`
 *** This concrete example can be solved, as the operator going forward will use `/foo-*.jar`.
 ** Technically we are allowed to do breaking changes to fix security issues, so this is mostly a problem for the `fixes` channel.
+** Note that this requires product images to be backward and forward compatible with all operator versions (operator needs to work with it's version and the latest version). Currently, an operator only needs to work with it's and the latest version.
 ** Question: **How high is the likelihood of a bugfix breaking the operator <-> image contract???**
+
+### Outcome
+
+We think it's worth accepting the new constraints (all images within a release lines need to be compatible) and going with Option 2, as this makes everything much easier and simpler.
 
 # 3. CRD design → How to automatically pull them in
 
-Sebastian:
-
 ```yaml
 spec:
   image:
     productVersion: 1.2.3
-    upgradeChannel:
-      exactSecurity: # defaults to {}
-        "26.11": 42
-      exactFix: # defaults to {}
-        "26.11": 42
-      security: {}
-      fixes: {}
-```
-
-ODER
-
-```yaml
-spec:
-  image:
-    productVersion: 1.2.3
-    channel: Security/Fix/Enhancement # Defaults to Security
-    upgradePolicy: # complex enum, defaults to {"exact": {}}
-      follow: {}
-      exact:
-        revisionSelector: # optional, defaults to null. If release is not given, default to 0
+    # stackableVersionPolicy field is gone
+    channel: # optional, defaults to {name: Security, revisionSelector: {exact: {}}}
+      name: Security/Fix/Enhancement # Mandatory, so that users need to make an explicit choice one they want to tune something
+      revisionSelector: # optional, defaults to {exact: {}}
+        latest: {}
+        exact: # optional, defaults to null. If release is not given, default to 0
           "26.11": 42
+        # Alternative proposal by Malte:
+        # exact: 0 # defaults to 0
+        # This also renames "revisionSelector" to "revision"
+        # sbernauer and soenkeliebau dislike this alternative, as it breaks on SDP upgrade. E.g. stating "revision: 42" and upgrading from SDP 26.11 -> 27.3 brakes the setup, as it tries to pull the revision 42, which doesn't exist yet.
 ```
 
-Malte:
+### Considered alternative: Complex enum
 
 ```yaml
 spec:
   image:
-    policy:
-      follow: {}
-      # DIFF to above proposal
-      exact:
-        revision: 0 # defaults to 0
+    productVersion: 1.2.3
+    # stackableVersionPolicy field is gone
+    channel: # optional complex enum
+      security:
+        revisionSelector: # optional, defaults to {exact: {}}
+          latest: {}
+          exact: # optional, defaults to null. If release is not given, default to 0
+            "26.11": 42
+      # XOR
+      fix:
+        revisionSelector: ... # Same as above
+      # XOR
+      enhancement:
+        revisionSelector: ... # Same as above
+```
+
+### Outlook
+
+Future work might be done for the product version as well. However, we will likely not use "channels" for that.
+This is just an experiment, nothing to decide on!
+
+```yaml
+spec:
+  image:
+    productVersion:
+      # OR (mutually exclusive)
+      exact: 1.2.3
+      patchLine: "1.2"
+      majorLine: "1"
+      lts: {}
+      latest: {}
+
+    channel: ...
 ```
 
 # 4. How often to we want to ship a new revision?
 
-=> "security" channel: on commit, also weekly (e.g. Wednesday) if no release on the last week
-=> "fix" channel: weekly (e.g. Wednesday) if no release on the last week, can be triggered early if a bug is really bad
-  - TODO: How can we identify bad enough?
-=> "enhancement" channel: Same as "fixes", the early trigger is a customer screaming loud enough
+All 3 channels: On commit, also weekly (Wednesday) if no release during the last 7 days. It can always be triggered manually, e.g. if a base image update is sufficient.
 
 # 5. To branch or not to branch (Maltes proposal) → As of current knowledge this is internal and we can change it later (non-breaking) (edited)
 
