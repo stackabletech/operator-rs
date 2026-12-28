@@ -179,15 +179,26 @@ spec:
 
 
 
-# 1. Define “channel/stream/flavor” variants: Likely two (“security” and “security and bugfixes”)
+# 1. Define “channel/stream/flavor” variants
+
   => We decided on "channel". These are:
-  => 1. Only security fixes: `security`. Considered alternatives: `security-fixes`
-  => 2. Security fixes and bugfixes: `fixes` Considered alternatives: `backports`, `bugfixes`, `security-fixes-and-bugfixes`
-  => 3. *Not for now*, we can add that later if requested by customers: `enhancements` Considered alternatives: `features` (technically wrong, as it not only include features, but also fixes)
+  => 1. Only security fixes: `security`. Considered alternatives: `security-fix` (more accurate, but too lengthy)
+  => 2. Security fixes and bugfixes: `fix` Considered alternatives: `bugfix` (missing the security part), `security-and-bugfix` (more accurate, but too lengthy), `backport` (includes too much)
+  => 3. *Not for now (only planned, not implemented)*, we can add that later if requested by customers: `enhancement` Considered alternatives: `feature` (technically wrong, as it not only include features, but also fixes), `security-and-bugfix-and-feature` (more accurate, but too lengthy). However, we will not put features in 2 just because "we don't have a better place".
 
-# 2. Define image tag naming convention
+Final TODO, decide on this sentence:
+We also considered naming the channels after "the diff to the underlying channel", e.g. "security/bugfix/feature". However, we can imagine future channels, that are not a simple linear list, but a more complex tree. We therefore went with a semantic meaning of "what's in this channel" and not "what does this channel offer on top of the underlying one"?
+=> If we go with "diff" it will be security/bugfix/feature
 
-If we can ship bugfixes as revisions, why even over a SDP patch level?
+Just for the record, how others are doing it:
+
+RedHat: security/bugfix/enhancement
+OpenShift: It's complicated
+Ubuntu: security/update (They call their channels "pockets")
+
+# 2. Define **product** image tag naming convention
+
+If we can ship bugfixes as revisions, why even over a SDP patch level on the product images?
 
 ### Option 1: `airflow:1.2.3-stackable26.11.0-security-r0001` (better safe than sorry)
 
@@ -234,11 +245,11 @@ ODER
 spec:
   image:
     productVersion: 1.2.3
-    channel: Security/Fixes # Defaults to Security
+    channel: Security/Fix/Enhancement # Defaults to Security
     upgradePolicy: # complex enum, defaults to {"exact": {}}
       follow: {}
       exact:
-        revisionSelector: # optional, defaults to null. If release is not given, default to 1
+        revisionSelector: # optional, defaults to null. If release is not given, default to 0
           "26.11": 42
 ```
 
@@ -247,18 +258,21 @@ Malte:
 ```yaml
 spec:
   image:
-    productVersion: 1.2.3
-    channel: Security/Fixes # Defaults to Security
-    policy: # complex enum, defaults to {"exact": {"revision": 1}}
+    policy:
       follow: {}
+      # DIFF to above proposal
       exact:
-        revision: 1 # defaults to 1
+        revision: 0 # defaults to 0
 ```
 
 # 4. How often to we want to ship a new revision?
-WIP by @sbernauer:
-  => "security-fixes": on commit, also weekly (e.g. Wednesday) if no release on the last week
-  => "backport": weekly (e.g. Wednesday) if no release on the last week, can be triggered early if a bug is really bad
-    - TODO: How can we identify bad enough?
+
+=> "security" channel: on commit, also weekly (e.g. Wednesday) if no release on the last week
+=> "fix" channel: weekly (e.g. Wednesday) if no release on the last week, can be triggered early if a bug is really bad
+  - TODO: How can we identify bad enough?
+=> "enhancement" channel: Same as "fixes", the early trigger is a customer screaming loud enough
 
 # 5. To branch or not to branch (Maltes proposal) → As of current knowledge this is internal and we can change it later (non-breaking) (edited)
+
+@sbernauers concerns:
+Assumption (fictive, based on real stories): openssl (installed as UBI package) changed a function name from `getRandom` to `getRandom2`. HDFS native code links against the openssl shared library and the function `getRandom`. Compilation on UB10 fails because the function `getRandom` is not known. The "fix" is easy: Text-replace getRandom -> getRandom2 in HDFS source code, it now builds on UBI10. *However*, it doesn't compile on UBI9 any more. Doesn't that collide with the approach of storing a single set of patches for any given Hadoop version, that should compile on the last X SDP versions, thus UBI 9 and 10 (maybe even UBI 8 ^^)?
