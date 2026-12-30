@@ -936,6 +936,7 @@ mod tests {
         deep_merger::ObjectOverrides,
         kvp::consts::{K8S_APP_INSTANCE_KEY, K8S_APP_MANAGED_BY_KEY, K8S_APP_NAME_KEY},
         utils::{cluster_info::KubernetesClusterInfoOptions, format_full_controller_name},
+        v2::builder::network_policy::PolicyType,
     };
 
     const APP_NAME: &str = "orphan-test";
@@ -977,7 +978,7 @@ mod tests {
                     )])),
                     ..LabelSelector::default()
                 }),
-                policy_types: Some(vec!["Ingress".to_owned()]),
+                policy_types: Some(vec![PolicyType::Ingress.to_string()]),
                 ..NetworkPolicySpec::default()
             }),
         }

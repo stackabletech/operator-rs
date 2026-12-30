@@ -35,6 +35,16 @@ pub fn recommended_labels_for_cluster_resources(
     ])
 }
 
+/// Creates the selector for all Pods of the given cluster, across roles and role groups.
+///
+/// The returned labels are a subset of the recommended labels for cluster resources.
+pub fn cluster_selector(cluster_name: &ClusterName, product_name: &ProductName) -> Labels {
+    Labels::from_iter([
+        label_app_kubernetes_io_instance(cluster_name),
+        label_app_kubernetes_io_name(product_name),
+    ])
+}
+
 /// Creates the recommended labels for agent resources, like the agent Deployment.
 pub fn recommended_labels_for_agent_resources(
     cluster_name: &ClusterName,
@@ -354,6 +364,67 @@ mod tests {
         .into();
 
         assert_eq!(expected_labels, actual_labels.into());
+    }
+
+    #[test]
+    fn cluster_selector_produces_expected_labels() {
+        let actual_labels = cluster_selector(
+            &ClusterName::from_str_unsafe("cluster-name"),
+            &ProductName::from_str_unsafe("my-product"),
+        );
+
+        let expected_labels: BTreeMap<_, _> = [
+            ("app.kubernetes.io/instance", "cluster-name"),
+            ("app.kubernetes.io/name", "my-product"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .into();
+
+        assert_eq!(expected_labels, actual_labels.into());
+    }
+
+    #[test]
+    fn cluster_selector_is_subset_of_recommended_cluster_labels() {
+        let cluster_name = ClusterName::from_str_unsafe("cluster-name");
+        let product_name = ProductName::from_str_unsafe("my-product");
+
+        let cluster_labels = recommended_labels_for_cluster_resources(
+            &cluster_name,
+            &product_name,
+            &ProductVersion::from_str_unsafe("1.0.0"),
+            &OperatorName::from_str_unsafe("my-operator"),
+            &ControllerName::from_str_unsafe("my-controller"),
+        );
+
+        let cluster_selector = cluster_selector(&cluster_name, &product_name);
+
+        assert!(
+            cluster_selector
+                .iter()
+                .all(|selector| cluster_labels.contains(selector))
+        );
+    }
+
+    /// The cluster selector must match the Pods of every role, so it must be contained in each
+    /// role selector.
+    #[test]
+    fn cluster_selector_is_subset_of_role_selector() {
+        let cluster_name = ClusterName::from_str_unsafe("cluster-name");
+        let product_name = ProductName::from_str_unsafe("my-product");
+
+        let role_selector = role_selector(
+            &cluster_name,
+            &product_name,
+            &RoleName::from_str_unsafe("my-role"),
+        );
+
+        let cluster_selector = cluster_selector(&cluster_name, &product_name);
+
+        assert!(
+            cluster_selector
+                .iter()
+                .all(|selector| role_selector.contains(selector))
+        );
     }
 
     #[test]

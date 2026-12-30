@@ -41,10 +41,27 @@ impl TryFrom<i32> for Port {
     }
 }
 
+/// A layer-4 protocol of a port, as Kubernetes spells it in container, Service and NetworkPolicy
+/// ports
+#[derive(Clone, Copy, Debug, Eq, PartialEq, strum::Display)]
+#[strum(serialize_all = "UPPERCASE")]
+pub enum Protocol {
+    Tcp,
+    Udp,
+    Sctp,
+}
+
 #[cfg(test)]
 mod tests {
 
-    use super::{ErrorDiscriminants, Port};
+    use super::{ErrorDiscriminants, Port, Protocol};
+
+    #[test]
+    fn test_protocol_fmt() {
+        assert_eq!("TCP".to_owned(), Protocol::Tcp.to_string());
+        assert_eq!("UDP".to_owned(), Protocol::Udp.to_string());
+        assert_eq!("SCTP".to_owned(), Protocol::Sctp.to_string());
+    }
 
     #[test]
     fn test_port_fmt() {
