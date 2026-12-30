@@ -260,7 +260,7 @@ impl PodBuilder {
     }
 
     /// Adds the given container as a [native sidecar](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/):
-    /// an init container with `restartPolicy: Always`, which runs beside the main containers.
+    /// An init container with `restartPolicy: Always`, which runs alongside the main containers.
     ///
     /// Unlike [`Self::add_init_container`], no default resources are set.
     /// The container must have a CPU and a memory limit, otherwise [`Error::NativeSidecarLimitMissing`] is returned.
@@ -865,6 +865,7 @@ mod tests {
             .expect("ContainerBuilder not created")
             .image("stackable/zookeeper:2.4.14")
             .build();
+        // `dummy_container` has resources set
         let mut sidecar = dummy_container.clone();
         sidecar.name = "sidecar".to_owned();
 
