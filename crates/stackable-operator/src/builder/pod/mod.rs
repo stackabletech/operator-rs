@@ -263,7 +263,10 @@ impl PodBuilder {
     /// An init container with `restartPolicy: Always`, which runs alongside the main containers.
     ///
     /// Unlike [`Self::add_init_container`], no default resources are set.
-    /// The container must have a CPU and a memory limit, otherwise [`Error::NativeSidecarLimitMissing`] is returned.
+    /// A native sidecar runs for the whole lifetime of the Pod, so a too low default would not just delay the start by a second,
+    /// but could slow down operations or lose data, e.g. metrics or logs.
+    /// The product operator has to decide on the limits explicitly.
+    /// The container must therefore have a CPU and a memory limit, otherwise [`Error::NativeSidecarLimitMissing`] is returned.
     ///
     /// The kubelet starts native sidecars in the order they were added and stops them in reverse order after all main containers have exited.
     /// The container therefore
@@ -872,11 +875,15 @@ mod tests {
         let pod = pod_builder_with_name_and_container
             .add_init_container(init_container)
             .add_native_sidecar(sidecar)
-            .unwrap()
+            .expect("sidecar has CPU and memory limits")
             .build()
-            .unwrap();
+            .expect("pod has a name and a container");
 
-        let init_containers = pod.spec.unwrap().init_containers.unwrap();
+        let init_containers = pod
+            .spec
+            .expect("pod has a spec")
+            .init_containers
+            .expect("pod has init containers");
         let names: Vec<_> = init_containers.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["init", "sidecar"]);
         assert_eq!(init_containers[0].restart_policy, None);
