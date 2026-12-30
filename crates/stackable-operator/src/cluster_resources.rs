@@ -17,6 +17,7 @@ use k8s_openapi::{
         core::v1::{
             ConfigMap, ObjectReference, PodSpec, PodTemplateSpec, Secret, Service, ServiceAccount,
         },
+        networking::v1::NetworkPolicy,
         policy::v1::PodDisruptionBudget,
         rbac::v1::RoleBinding,
     },
@@ -238,6 +239,7 @@ impl ClusterResource for Service {}
 impl ClusterResource for ServiceAccount {}
 impl ClusterResource for RoleBinding {}
 impl ClusterResource for PodDisruptionBudget {}
+impl ClusterResource for NetworkPolicy {}
 #[cfg(feature = "crds")]
 impl ClusterResource for crate::crd::listener::v1alpha1::Listener {}
 
@@ -730,6 +732,7 @@ impl<'a> ClusterResources<'a> {
             self.delete_orphaned_resources_of_kind::<ServiceAccount>(client),
             self.delete_orphaned_resources_of_kind::<RoleBinding>(client),
             self.delete_orphaned_resources_of_kind::<PodDisruptionBudget>(client),
+            self.delete_orphaned_resources_of_kind::<NetworkPolicy>(client),
             delete_listeners
         )?;
 
@@ -911,5 +914,193 @@ impl<'a> ClusterResources<'a> {
         });
 
         Ok(resources)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use k8s_openapi::{
+        api::{
+            core::v1::ConfigMap,
+            networking::v1::{NetworkPolicy, NetworkPolicySpec},
+        },
+        apimachinery::pkg::apis::meta::v1::{LabelSelector, ObjectMeta, OwnerReference},
+    };
+    use kube::{Resource, ResourceExt};
+
+    use super::{ClusterResourceApplyStrategy, ClusterResources};
+    use crate::{
+        client::{Client, initialize_operator},
+        deep_merger::ObjectOverrides,
+        kvp::consts::{K8S_APP_INSTANCE_KEY, K8S_APP_MANAGED_BY_KEY, K8S_APP_NAME_KEY},
+        utils::{cluster_info::KubernetesClusterInfoOptions, format_full_controller_name},
+        v2::builder::network_policy::PolicyType,
+    };
+
+    const APP_NAME: &str = "orphan-test";
+    const OPERATOR_NAME: &str = "orphan-test.stackable.tech";
+    const CONTROLLER_NAME: &str = "orphantestcluster";
+
+    fn test_cluster_info_opts() -> KubernetesClusterInfoOptions {
+        KubernetesClusterInfoOptions {
+            kubernetes_cluster_domain: Some(
+                "fake-cluster.local"
+                    .parse()
+                    .expect("hard-coded cluster domain must be valid"),
+            ),
+            kubernetes_node_name: "fake-node-name".to_string(),
+        }
+    }
+
+    /// A NetworkPolicy with the labels the operator uses to find the cluster's resources. It
+    /// selects no Pod, so it doesn't change anything in the test cluster's network.
+    fn network_policy(
+        name: &str,
+        namespace: &str,
+        labels: &BTreeMap<String, String>,
+        owner_references: Option<Vec<OwnerReference>>,
+    ) -> NetworkPolicy {
+        NetworkPolicy {
+            metadata: ObjectMeta {
+                name: Some(name.to_owned()),
+                namespace: Some(namespace.to_owned()),
+                labels: Some(labels.clone()),
+                owner_references,
+                ..ObjectMeta::default()
+            },
+            spec: Some(NetworkPolicySpec {
+                pod_selector: Some(LabelSelector {
+                    match_labels: Some(BTreeMap::from([(
+                        "app".to_owned(),
+                        "orphan-test-matches-no-pod".to_owned(),
+                    )])),
+                    ..LabelSelector::default()
+                }),
+                policy_types: Some(vec![PolicyType::Ingress.to_string()]),
+                ..NetworkPolicySpec::default()
+            }),
+        }
+    }
+
+    /// One reconcile of the cluster: applies `generated`, if given, and deletes every resource of
+    /// the cluster that this reconcile didn't add.
+    async fn reconcile(client: &Client, cluster: &ConfigMap, generated: Option<NetworkPolicy>) {
+        let object_overrides = ObjectOverrides::default();
+        let mut cluster_resources = ClusterResources::new(
+            APP_NAME,
+            OPERATOR_NAME,
+            CONTROLLER_NAME,
+            &cluster.object_ref(&()),
+            ClusterResourceApplyStrategy::Default,
+            &object_overrides,
+        )
+        .expect("ClusterResources not created");
+        if let Some(network_policy) = generated {
+            cluster_resources
+                .add(client, network_policy)
+                .await
+                .expect("generated policy not applied");
+        }
+        // Boxed, because the future joins the deletion of every resource kind
+        // (clippy::large_futures).
+        Box::pin(cluster_resources.delete_orphaned_resources(client))
+            .await
+            .expect("orphaned resources not deleted");
+    }
+
+    /// A NetworkPolicy the operator stops generating gets deleted, a NetworkPolicy with the same
+    /// labels that the cluster doesn't own (e.g. one a user added) stays.
+    #[tokio::test]
+    #[ignore = "Tests depending on Kubernetes are not ran by default"]
+    async fn k8s_test_delete_orphaned_network_policies() {
+        // ClusterResources applies with server-side apply, which needs a field manager.
+        let client = initialize_operator(Some(OPERATOR_NAME.to_owned()), &test_cluster_info_opts())
+            .await
+            .expect("KUBECONFIG variable must be configured.");
+        let namespace = client.default_namespace.clone();
+
+        // Stands in for the stacklet: any namespaced object with a UID can own the policies.
+        let cluster = client
+            .create(&ConfigMap {
+                metadata: ObjectMeta {
+                    name: Some("orphan-test-cluster".to_owned()),
+                    namespace: Some(namespace.clone()),
+                    ..ObjectMeta::default()
+                },
+                ..ConfigMap::default()
+            })
+            .await
+            .expect("cluster stand-in not created");
+        let labels = BTreeMap::from([
+            (K8S_APP_INSTANCE_KEY.to_owned(), cluster.name_any()),
+            (K8S_APP_NAME_KEY.to_owned(), APP_NAME.to_owned()),
+            (
+                K8S_APP_MANAGED_BY_KEY.to_owned(),
+                format_full_controller_name(OPERATOR_NAME, CONTROLLER_NAME),
+            ),
+        ]);
+
+        // U: same labels, not owned by the cluster.
+        client
+            .create(&network_policy(
+                "orphan-test-user",
+                &namespace,
+                &labels,
+                None,
+            ))
+            .await
+            .expect("user policy not created");
+
+        // Reconcile 1: the operator generates P.
+        let generated = network_policy(
+            "orphan-test-generated",
+            &namespace,
+            &labels,
+            cluster.controller_owner_ref(&()).map(|owner| vec![owner]),
+        );
+        reconcile(&client, &cluster, Some(generated)).await;
+        let generated_after_first = client
+            .get_opt::<NetworkPolicy>("orphan-test-generated", &namespace)
+            .await
+            .expect("generated policy not readable");
+
+        // Reconcile 2: the operator no longer generates P.
+        reconcile(&client, &cluster, None).await;
+        let generated_after_second = client
+            .get_opt::<NetworkPolicy>("orphan-test-generated", &namespace)
+            .await
+            .expect("generated policy not readable");
+        let user_after_second = client
+            .get_opt::<NetworkPolicy>("orphan-test-user", &namespace)
+            .await
+            .expect("user policy not readable");
+
+        // Clean up before asserting, and only what is still there. Deleting the cluster stand-in
+        // garbage-collects P if it is still there.
+        if let Some(user_policy) = &user_after_second {
+            client
+                .delete(user_policy)
+                .await
+                .expect("user policy not deleted");
+        }
+        client
+            .delete(&cluster)
+            .await
+            .expect("cluster stand-in not deleted");
+
+        assert!(
+            generated_after_first.is_some(),
+            "the generated policy was not applied"
+        );
+        assert!(
+            generated_after_second.is_none(),
+            "the policy the operator stopped generating was not deleted"
+        );
+        assert!(
+            user_after_second.is_some(),
+            "a policy the cluster doesn't own was deleted"
+        );
     }
 }

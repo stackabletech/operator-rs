@@ -9,6 +9,7 @@ pub mod containerdebug;
 pub mod git_sync;
 pub mod listener;
 pub mod management_access;
+pub mod network_policy;
 pub mod openlineage;
 pub mod s3;
 pub mod scaler;
