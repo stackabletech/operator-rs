@@ -265,6 +265,17 @@ spec:
       # XOR
       enhancement:
         revisionSelector: ... # Same as above
+      # XOR
+      custom:
+        # customerName is set via operator CLI arg???
+        customerChannelName: team-a
+        upstreamChannelName: security
+        revisionSelector:
+          latest: {}
+          exact:
+            "26.11":
+              stackableRevision: 42 # mandatory
+              customerPatch: 0 # optional, defaults to latest customerRevision for the given stackableRevision
 ```
 
 ### Outlook
@@ -290,7 +301,59 @@ spec:
 
 All 3 channels: On commit, also weekly (Wednesday) if no release during the last 7 days. It can always be triggered manually, e.g. if a base image update is sufficient.
 
-# 5. To branch or not to branch (Maltes proposal) → As of current knowledge this is internal and we can change it later (non-breaking) (edited)
+# 5. Customer images
+
+## Image tags
+
+To start, customers need to provide
+
+1. Which channel they want to follow
+2. A name for the "custom channel": E.g. `team-a` (preferred) or `trino-with-http-proxy`
+3. A list of patches they want to be included
+4. A list of what products (e.g. trino) they want to have builds, so we don't need to always build *everything*
+
+Lars said we can easily get a a nickname (e.g. "super-customer") or random sequence "abcdef" for the customer (think of a UUID, which is ok-ish to accidentally leak)
+
+Upstream SDP image `oci.stackable.tech/sdp           /airflow       :1.2.3-stackable26.11-security-r0042`
+<!--Variant  :         `oci.stackable.tech/super-customer/airflow:1.2.3-stackable26.11-security-r0001` => Because of Harbour permissions we need to use a repo per customer -->
+<!--Variant  :         `oci.stackable.tech/super-customer/airflow:1.2.3-stackable26.11-trino-with-http-proxy-r0042` => Can also be called "r0042" -->
+<!--Variant  :         `oci.stackable.tech/super-customer/airflow:1.2.3-stackable26.11-trino-with-http-proxy-r0001` -->
+<!--Variant  :         `oci.stackable.tech/super-customer/airflow:1.2.3-stackable26.11-team-a-r0001` -->
+<!--Variant  :         `oci.stackable.tech/super-customer/airflow:1.2.3-stackable26.11-r0001` => Do we even want to offer multiple channels per customer? -->
+Variant 1:         `oci.stackable.tech/super-customer/airflow       :1.2.3-stackable26.11-team-a-r0013`
+Variant 2:         `oci.stackable.tech/super-customer/airflow       :1.2.3-stackable26.11-security-r0042-team-a-r0000`: 0 customer images since `security-r0042`
+Variant 3:         `oci.stackable.tech/super-customer/airflow       :1.2.3-stackable26.11-security-r0042-team-a-r0013`: 13 customer images since `security-r0000`
+Variant 4:         `oci.stackable.tech/super-customer/airflow       :1.2.3-stackable26.11-security-r0042-team-a-p0013`: 13 customer image patch series changes since creation
+Variant 5:         `oci.stackable.tech/super-customer/airflow-team-a:1.2.3-stackable26.11-security-r0042-p0013`: 13 customer image patch series changes since creation
+
+Variant X:         `oci.stackable.tech/super-customer/airflow       :1.2.3-stackable26.11-security-r0042-team-a-p0013`: 13 customer image patch series changes since creation
+Variant X:         `oci.stackable.tech/super-customer/airflow       :1.2.3-stackable26.11-bugfix-r0042-team-a-p0013`: 13 customer image patch series changes since creation
+
+## CRD
+
+```yaml
+spec:
+  image:
+    productVersion: 1.2.3
+    # stackableVersionPolicy field is gone
+    channel: # optional, defaults to {name: Security, revisionSelector: {exact: {}}}
+      stackableProvided: Security/Fix/Enhancement # enum
+      # XOR
+      customName: team-a # String
+
+      revisionSelector: # optional, defaults to {exact: {}}
+        latest: {}
+        exact: # optional, defaults to null. If release is not given, default to 0
+          "26.11": 42
+        # Alternative proposal by Malte:
+        # exact: 0 # defaults to 0
+        # This also renames "revisionSelector" to "revision"
+        # sbernauer and soenkeliebau dislike this alternative, as it breaks on SDP upgrade. E.g. stating "revision: 42" and upgrading from SDP 26.11 -> 27.3 brakes the setup, as it tries to pull the revision 42, which doesn't exist yet.
+```
+
+## TODO: Talk about retention
+
+# 6. To branch or not to branch (Maltes proposal) → As of current knowledge this is internal and we can change it later (non-breaking) (edited)
 
 @sbernauers concerns:
 Assumption (fictive, based on real stories): openssl (installed as UBI package) changed a function name from `getRandom` to `getRandom2`. HDFS native code links against the openssl shared library and the function `getRandom`. Compilation on UB10 fails because the function `getRandom` is not known. The "fix" is easy: Text-replace getRandom -> getRandom2 in HDFS source code, it now builds on UBI10. *However*, it doesn't compile on UBI9 any more. Doesn't that collide with the approach of storing a single set of patches for any given Hadoop version, that should compile on the last X SDP versions, thus UBI 9 and 10 (maybe even UBI 8 ^^)?
