@@ -8,9 +8,11 @@ use crate::{namespace::WatchNamespace, utils::cluster_info::KubernetesClusterInf
 
 mod environment;
 mod maintenance;
+mod network_policy;
 
 pub use environment::*;
 pub use maintenance::*;
+pub use network_policy::*;
 
 // NOTE (@Techassi): Why the hell is this here? Let's get rid of it.
 pub const AUTHOR: &str = "Stackable GmbH - info@stackable.tech";
@@ -90,6 +92,9 @@ pub struct RunArguments {
 
     #[command(flatten)]
     pub maintenance: MaintenanceOptions,
+
+    #[command(flatten)]
+    pub network_policies: NetworkPolicyOptions,
 
     #[command(flatten)]
     pub operator_environment: OperatorEnvironmentOptions,
