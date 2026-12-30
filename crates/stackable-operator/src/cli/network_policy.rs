@@ -41,7 +41,7 @@ mod tests {
 
     /// The Helm charts set the environment variable, so its name is part of the interface.
     ///
-    /// Its value is not tested. 
+    /// Its value is not tested.
     #[test]
     fn environment_variable_name() {
         let command = TestArguments::command();
